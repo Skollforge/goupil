@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Goupil</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; padding: 1em; }
+    label { display: block; margin: .5em 0; }
+    input[type=number] { width: 8em; }
+    #etat { margin-top: 1em; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <p>Pont local de Claude Code : <code>ws://127.0.0.1:&lt;port&gt;/ws</code></p>
+  <label>Port du pont <input type="number" id="port" min="1024" max="65535"></label>
+  <label><input type="checkbox" id="pause"> En pause (Claude ne peut plus piloter Firefox)</label>
+  <button id="enregistrer">Enregistrer</button>
+  <div id="etat"></div>
+  <script src="options.js"></script>
+</body>
+</html>
