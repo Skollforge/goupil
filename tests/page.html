@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Banc d'essai Goupil</title>
+  <!-- CSP stricte, comme sur beaucoup de sites : pas d'eval, pas de script en ligne -->
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self'">
+  <style>
+    body { font: 16px sans-serif; margin: 20px; }
+    #zone { width: 300px; height: 80px; overflow: auto; border: 1px solid #888; }
+    #carte { cursor: pointer; padding: 10px; background: #eef; width: 200px; }
+  </style>
+</head>
+<body>
+  <h1>Banc d'essai</h1>
+  <nav><a href="#ancre">Lien vers l'ancre</a></nav>
+  <form id="formulaire">
+    <label for="nom">Nom</label> <input id="nom" name="nom" placeholder="Votre nom">
+    <input type="search" id="recherche" placeholder="Rechercher">
+    <select id="pays"><option value="fr">France</option><option value="ca">Canada</option></select>
+    <label><input type="checkbox" id="accord"> J'accepte</label>
+    <textarea id="message"></textarea>
+    <button type="submit" id="envoyer">Envoyer</button>
+  </form>
+  <div id="carte">Carte cliquable</div>
+  <div id="zone"><p>Ligne 1</p><p>Ligne 2</p><p>Ligne 3</p><p>Ligne 4</p><p>Ligne 5</p><p>Ligne 6</p></div>
+  <p id="journal"></p>
+  <div style="height: 2000px"></div>
+  <h2 id="ancre">Ancre</h2>
+  <script src="page.js"></script>
+</body>
+</html>

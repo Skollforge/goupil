@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <!-- Icône de Goupil : un renard enroulé autour d'une étincelle -->
+  <circle cx="48" cy="48" r="46" fill="#1c1b22"/>
+  <!-- Corps et queue : un anneau orange qui fait le tour -->
+  <path d="M26.8 26.8 A30 30 0 1 1 18 48" fill="none" stroke="#ff7139" stroke-width="12" stroke-linecap="round"/>
+  <!-- Bout de la queue, blanc -->
+  <path d="M19 55 A30 30 0 0 1 18 48" fill="none" stroke="#fff2e6" stroke-width="12" stroke-linecap="round"/>
+  <!-- Tête, de face, posée sur l'anneau -->
+  <g transform="translate(25 27)">
+    <!-- Silhouette détourée (oreilles + museau) pour la détacher de l'anneau -->
+    <path d="M-14 -3 L-12 -18 L-5 -9 L5 -9 L12 -18 L14 -3 L0 14 Z" fill="#ff7139" stroke="#1c1b22" stroke-width="3" stroke-linejoin="round"/>
+    <!-- Intérieur des oreilles -->
+    <path d="M-11.5 -6 L-10.5 -14 L-7 -9.5 Z M11.5 -6 L10.5 -14 L7 -9.5 Z" fill="#1c1b22"/>
+    <!-- Joues blanches -->
+    <path d="M-14 -3 L0 7 L0 14 Z M14 -3 L0 7 L0 14 Z" fill="#fff2e6"/>
+    <!-- Truffe et yeux -->
+    <circle cx="0" cy="13" r="2.2" fill="#1c1b22"/>
+    <circle cx="-5" cy="-1" r="1.8" fill="#1c1b22"/>
+    <circle cx="5" cy="-1" r="1.8" fill="#1c1b22"/>
+  </g>
+  <!-- Étincelle au centre -->
+  <path d="M50 35 C51.5 45 53 47 64 49 C53 51 51.5 53 50 63 C48.5 53 47 51 36 49 C47 47 48.5 45 50 35 Z" fill="#fff2e6"/>
+</svg>
