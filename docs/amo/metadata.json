@@ -1,0 +1,21 @@
+{
+  "categories": { "firefox": ["web-development"] },
+  "summary": {
+    "en-US": "Let Claude Code drive your everyday Firefox through a local, authenticated MCP bridge: tabs, page reading, clicks, typing, screenshots. Nothing leaves your computer.",
+    "fr": "Claude Code pilote ton Firefox de tous les jours via un pont MCP local et authentifié : onglets, lecture de page, clics, saisie, captures. Rien ne quitte ton ordinateur."
+  },
+  "description": {
+    "en-US": "Goupil lets Claude Code (Anthropic's coding assistant) drive the Firefox you use every day, with the sessions you are already signed in to. It works with a small local program, the bridge, available at https://github.com/Skollforge/goupil (MIT license).\n\nSecurity first:\n- Claude only acts on tabs in a dedicated \"Claude\" tab group.\n- The bridge and the extension prove to each other who they are (HMAC challenge-response with a pairing key) and only Claude Code, with its token, can talk to the bridge.\n- Blocked sites list: your bank, taxes or password manager stay off limits.\n- Never types into password fields; no remote code is ever executed.\n- Everything stays on 127.0.0.1: no data collection, nothing sent anywhere.\n- One click on the icon pauses everything.\n\nIndependent project, not affiliated with Anthropic or Mozilla. Free; support it on Ko-fi: https://ko-fi.com/skollforge",
+    "fr": "Goupil permet à Claude Code (l'assistant de programmation d'Anthropic) de piloter le Firefox que tu utilises tous les jours, avec tes sessions déjà connectées. Il fonctionne avec un petit programme local, le pont, disponible sur https://github.com/Skollforge/goupil (licence MIT).\n\nLa sécurité d'abord :\n- Claude n'agit que sur les onglets d'un groupe dédié « Claude ».\n- Le pont et l'extension se prouvent mutuellement leur identité (défi-réponse HMAC avec une clé d'appairage), et seul Claude Code, avec son jeton, peut parler au pont.\n- Liste de sites interdits : banque, impôts ou gestionnaire de mots de passe restent hors de portée.\n- Jamais d'écriture dans un champ de mot de passe ; aucun code venu de l'extérieur n'est exécuté.\n- Tout reste sur 127.0.0.1 : aucune collecte de données, rien n'est envoyé ailleurs.\n- Un clic sur l'icône met tout en pause.\n\nProjet indépendant, non affilié à Anthropic ni à Mozilla. Gratuit ; pour le soutenir : https://ko-fi.com/skollforge"
+  },
+  "homepage": { "en-US": "https://github.com/Skollforge/goupil" },
+  "support_url": { "en-US": "https://github.com/Skollforge/goupil/issues" },
+  "requires_payment": false,
+  "version": {
+    "license": "MIT",
+    "release_notes": {
+      "en-US": "Authenticated bridge (token for Claude Code, mutual challenge-response with the extension), blocked sites, password fields protected, javascript_tool removed, new options page.",
+      "fr": "Pont authentifié (jeton pour Claude Code, défi-réponse mutuel avec l'extension), sites interdits, champs de mot de passe protégés, javascript_tool retiré, nouvelle page d'options."
+    }
+  }
+}

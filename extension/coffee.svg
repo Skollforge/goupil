@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Icône « Coffee » en couleur (64×64) — page « À propos » et invitation au soutien (Ko-fi).
+     Tasse émaillée bleu nuit, bande crème avec frise de tricot scandinave rouge, vapeur en volutes. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Vapeur -->
+  <g fill="none" stroke="#c9ced6" stroke-width="3" stroke-linecap="round">
+    <path d="M24 20c-4-3.5 4-6 0-12"/>
+    <path d="M36 20c-4-3.5 4-6 0-12"/>
+  </g>
+  <!-- Anse -->
+  <path d="M46 30h3.5a7 7 0 0 1 0 14H46" fill="none" stroke="#34495e" stroke-width="5" stroke-linecap="round"/>
+  <!-- Corps émaillé -->
+  <path d="M10 26h38v20a10 10 0 0 1-10 10H20a10 10 0 0 1-10-10z" fill="#34495e"/>
+  <!-- Liseré du bord (émail usé, typique des tasses de camp nordiques) -->
+  <rect x="10" y="26" width="38" height="3" fill="#e9e4d8"/>
+  <!-- Bande crème + frise en zigzag -->
+  <rect x="10" y="35" width="38" height="9" fill="#e9e4d8"/>
+  <path d="M12 42l4-5 4 5 4-5 4 5 4-5 4 5 4-5 4 5" fill="none" stroke="#c0392b" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Petits points de tricot -->
+  <g fill="#c0392b">
+    <circle cx="16" cy="49" r="1.2"/><circle cx="24" cy="49" r="1.2"/><circle cx="32" cy="49" r="1.2"/><circle cx="40" cy="49" r="1.2"/>
+  </g>
+</svg>

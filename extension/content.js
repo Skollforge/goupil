@@ -712,6 +712,15 @@
     evenementClavier(elementActif() || document.body, "keyup", touche, mods);
   }
 
+  // Les mots de passe restent l'affaire de l'utilisateur : Goupil n'y écrit
+  // jamais (ni form_input, ni type, ni touches imprimables)
+  const REFUS_MOT_DE_PASSE = "Goupil n'écrit jamais dans un champ de mot de passe : " +
+    "demander à l'utilisateur de le remplir lui-même.";
+
+  function estMotDePasse(el) {
+    return !!el && el.tagName === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "password";
+  }
+
   function touches(message) {
     const sequence = String(message.text || "").trim().split(/\s+/).filter(Boolean);
     if (!sequence.length) throw new Error("text obligatoire : touches à presser (ex. \"Enter\" ou \"ctrl+a\").");
@@ -722,6 +731,8 @@
         const brute = morceaux.pop() || "+";
         const mods = modificateurs(morceaux.join("+"));
         const touche = NOMS_TOUCHES[brute.toLowerCase()] || (/^f\d{1,2}$/i.test(brute) ? brute.toUpperCase() : brute.length === 1 ? brute : brute);
+        // Entrée, Tab, flèches… restent permises ; pas les caractères
+        if (touche.length === 1 && estMotDePasse(elementActif())) throw new Error(REFUS_MOT_DE_PASSE);
         appuyer(touche, mods);
       }
     }
@@ -731,6 +742,7 @@
   function saisir(message) {
     const texte = String(message.text ?? "");
     const el = elementActif();
+    if (estMotDePasse(el)) throw new Error(REFUS_MOT_DE_PASSE);
     if (!estChampTexte(el)) {
       throw new Error("Aucun champ de saisie actif : cliquer d'abord dans le champ (ou utiliser form_input).");
     }
@@ -750,6 +762,7 @@
   // ---------------------------------------------------------------------------
   function remplir(ref, valeur) {
     const el = elementDe(ref);
+    if (estMotDePasse(el)) throw new Error(REFUS_MOT_DE_PASSE);
     el.scrollIntoView({ block: "center", behavior: "instant" });
     const type = (el.getAttribute("type") || "").toLowerCase();
 

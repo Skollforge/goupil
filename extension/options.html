@@ -1,21 +1,149 @@
 <!doctype html>
-<html lang="fr">
+<!--
+  options.html — page d'options de Goupil : Paramètres, À propos, Infos,
+  et le petit bouton « Coffee » (soutien Ko-fi). Textes en français ou en
+  anglais selon la langue de Firefox (traductions dans options.js).
+-->
+<html>
 <head>
   <meta charset="utf-8">
   <title>Goupil</title>
   <style>
-    body { font: 14px system-ui, sans-serif; padding: 1em; }
-    label { display: block; margin: .5em 0; }
+    :root {
+      --fond: #ffffff; --texte: #1c1b22; --doux: #5b5b66; --bord: #d7d7db;
+      --accent: #e66000; --ok: #2e7d32; --alerte: #c62828; --carte: #f9f9fb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --fond: #23222b; --texte: #fbfbfe; --doux: #b0b0bb; --bord: #52525e;
+        --accent: #ff9a3c; --ok: #81c784; --alerte: #ef9a9a; --carte: #2b2a33;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 12px 16px 16px;
+           background: var(--fond); color: var(--texte); max-width: 720px; }
+    header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    header img { width: 36px; height: 36px; }
+    header h1 { font-size: 18px; margin: 0; flex: 1; }
+    header .version { color: var(--doux); font-weight: normal; font-size: 13px; }
+    #coffee { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px;
+              border: 1px solid var(--bord); border-radius: 999px; color: var(--texte);
+              text-decoration: none; font-size: 13px; background: var(--carte); }
+    #coffee:hover { border-color: var(--accent); }
+    #coffee img { width: 22px; height: 22px; }
+    nav { display: flex; gap: 4px; border-bottom: 1px solid var(--bord); margin-bottom: 14px; }
+    nav button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--doux);
+                 padding: 6px 12px; font: inherit; cursor: pointer; }
+    nav button[aria-selected="true"] { color: var(--texte); border-bottom-color: var(--accent); font-weight: 600; }
+    section[hidden] { display: none; }
+    fieldset { border: 1px solid var(--bord); border-radius: 8px; margin: 0 0 14px; padding: 10px 14px 12px;
+               background: var(--carte); }
+    legend { font-weight: 600; padding: 0 4px; }
+    label { display: block; margin: 6px 0; }
+    input[type=text], input[type=number], textarea { font: inherit; color: var(--texte); background: var(--fond);
+               border: 1px solid var(--bord); border-radius: 6px; padding: 5px 8px; }
+    input[type=text] { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }
     input[type=number] { width: 8em; }
-    #etat { margin-top: 1em; font-weight: bold; }
+    textarea { width: 100%; min-height: 90px; font-family: ui-monospace, monospace; font-size: 12px; }
+    button.action { font: inherit; padding: 5px 14px; border-radius: 6px; border: 1px solid var(--bord);
+                    background: var(--fond); color: var(--texte); cursor: pointer; margin-top: 6px; }
+    button.principal { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .aide { color: var(--doux); font-size: 13px; margin: 4px 0; }
+    .etat { font-weight: 600; margin: 4px 0 10px; }
+    .etat.ok { color: var(--ok); } .etat.ko { color: var(--alerte); }
+    pre { background: var(--carte); border: 1px solid var(--bord); border-radius: 6px; padding: 8px 10px;
+          overflow-x: auto; font-size: 12px; margin: 6px 0; }
+    table { border-collapse: collapse; } td { padding: 2px 12px 2px 0; vertical-align: top; }
+    a { color: var(--accent); }
   </style>
 </head>
 <body>
-  <p>Pont local de Claude Code : <code>ws://127.0.0.1:&lt;port&gt;/ws</code></p>
-  <label>Port du pont <input type="number" id="port" min="1024" max="65535"></label>
-  <label><input type="checkbox" id="pause"> En pause (Claude ne peut plus piloter Firefox)</label>
-  <button id="enregistrer">Enregistrer</button>
-  <div id="etat"></div>
+  <header>
+    <img src="icone.svg" alt="">
+    <h1>Goupil <span class="version" id="version"></span></h1>
+    <a id="coffee" href="https://ko-fi.com/skollforge" target="_blank" rel="noopener noreferrer">
+      <img src="coffee.svg" alt=""><span>Coffee</span>
+    </a>
+  </header>
+
+  <nav role="tablist">
+    <button role="tab" aria-selected="true" aria-controls="parametres" data-t="ongletParametres"></button>
+    <button role="tab" aria-selected="false" aria-controls="apropos" data-t="ongletApropos"></button>
+    <button role="tab" aria-selected="false" aria-controls="infos" data-t="ongletInfos"></button>
+  </nav>
+
+  <!-- ===================== Paramètres ===================== -->
+  <section id="parametres" role="tabpanel">
+    <div class="etat" id="etat"></div>
+
+    <fieldset>
+      <legend data-t="appairage"></legend>
+      <p class="aide" data-t="appairageAide"></p>
+      <pre>goupil appairer</pre>
+      <label><span data-t="cle"></span>
+        <input type="text" id="cle" autocomplete="off" spellcheck="false" placeholder="GOUPIL-…">
+      </label>
+      <button class="action principal" id="appairer" data-t="appairer"></button>
+      <button class="action" id="desappairer" data-t="desappairer"></button>
+      <p class="aide" id="etatCle"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend data-t="sites"></legend>
+      <p class="aide" data-t="sitesAide"></p>
+      <textarea id="sites" spellcheck="false" placeholder="mabanque.fr&#10;impots.gouv.fr&#10;proton.me"></textarea>
+    </fieldset>
+
+    <fieldset>
+      <legend data-t="general"></legend>
+      <label><input type="checkbox" id="pause"> <span data-t="pause"></span></label>
+      <label><span data-t="port"></span> <input type="number" id="port" min="1024" max="65535"></label>
+    </fieldset>
+
+    <button class="action principal" id="enregistrer" data-t="enregistrer"></button>
+    <span class="aide" id="enregistre"></span>
+  </section>
+
+  <!-- ===================== À propos ===================== -->
+  <section id="apropos" role="tabpanel" hidden>
+    <p data-t="aproposIntro"></p>
+    <table>
+      <tr><td data-t="version"></td><td id="version2"></td></tr>
+      <tr><td data-t="auteur"></td><td>Skollforge</td></tr>
+      <tr><td data-t="licence"></td><td>MIT</td></tr>
+      <tr><td data-t="code"></td>
+          <td><a href="https://github.com/Skollforge/goupil" target="_blank" rel="noopener noreferrer">github.com/Skollforge/goupil</a></td></tr>
+      <tr><td data-t="soutien"></td>
+          <td><a href="https://ko-fi.com/skollforge" target="_blank" rel="noopener noreferrer">ko-fi.com/skollforge</a></td></tr>
+    </table>
+    <p class="aide" data-t="credits"></p>
+    <p class="aide" data-t="nonAffilie"></p>
+  </section>
+
+  <!-- ===================== Infos ===================== -->
+  <section id="infos" role="tabpanel" hidden>
+    <fieldset>
+      <legend data-t="badge"></legend>
+      <table>
+        <tr><td><b>ON</b></td><td data-t="badgeOn"></td></tr>
+        <tr><td><b>OFF</b></td><td data-t="badgeOff"></td></tr>
+        <tr><td><b>II</b></td><td data-t="badgePause"></td></tr>
+        <tr><td><b>CLÉ</b></td><td data-t="badgeCle"></td></tr>
+        <tr><td><b>!!</b></td><td data-t="badgeRefus"></td></tr>
+      </table>
+    </fieldset>
+    <fieldset>
+      <legend data-t="securite"></legend>
+      <p class="aide" data-t="securiteTexte"></p>
+    </fieldset>
+    <fieldset>
+      <legend data-t="depannage"></legend>
+      <pre>goupil etat
+systemctl --user status goupil
+journalctl --user -u goupil -n 50</pre>
+    </fieldset>
+  </section>
+
   <script src="options.js"></script>
 </body>
 </html>

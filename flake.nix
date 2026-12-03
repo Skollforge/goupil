@@ -5,6 +5,8 @@
 #    packages.<système>.pont       le pont MCP (commande « goupil »)
 #    packages.<système>.extension  l'extension non signée (.xpi, pour tests)
 #    nixosModules.default          service systemd utilisateur du pont
+#    devShells.<système>.default   tout ce qu'il faut pour les tests :
+#                                    nix develop -c tests/lancer.sh
 # =============================================================================
 {
   description = "Goupil — let Claude Code drive your everyday Firefox through a local MCP bridge";
@@ -20,6 +22,18 @@
       packages = pourChaque (pkgs:
         let p = import ./default.nix { inherit pkgs; };
         in p // { default = p.pont; });
+
+      # Python + dépendances du pont et des tests, Firefox, web-ext, curl
+      devShells = pourChaque (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            (pkgs.python3.withPackages (p: with p; [ mcp uvicorn starlette websockets ]))
+            pkgs.firefox
+            pkgs.web-ext
+            pkgs.curl
+          ];
+        };
+      });
 
       nixosModules.default = import ./nixos/module.nix self;
     };
