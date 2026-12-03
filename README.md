@@ -1,8 +1,15 @@
 <p align="center"><img src="extension/icone.svg" width="96" alt="Goupil logo"></p>
 
-# Goupil
+<h1 align="center">Goupil</h1>
 
-*Version française : [README.fr.md](README.fr.md)*
+<p align="center">
+  <a href="https://github.com/Skollforge/goupil/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Skollforge/goupil?label=release"></a>
+  <img alt="Signed by Mozilla" src="https://img.shields.io/badge/signed%20by-Mozilla-ff7139?logo=firefoxbrowser&logoColor=white">
+  <img alt="Firefox 139+" src="https://img.shields.io/badge/Firefox-139%2B-blue">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
+
+<p align="center"><em>Version française : <a href="README.fr.md">README.fr.md</a></em></p>
 
 **Let Claude Code drive your everyday Firefox**: tabs, page reading, clicks,
 typing, screenshots, console and network, with the sessions you are already
@@ -13,6 +20,22 @@ tool names and parameters**.
 
 > Independent project, not affiliated with Anthropic or Mozilla.
 > Version 0.1.0: early, but tested end to end.
+
+**✅ The extension is signed by Mozilla.** Every release ships a `.xpi`
+signed through addons.mozilla.org (AMO, "unlisted" channel: Mozilla's
+automated validation, then signature; the add-on is not listed in the AMO
+catalogue). Regular Firefox installs it like any other add-on, no
+developer settings needed. Add-on ID: `goupil@skollforge.github.io`.
+
+## Quick start
+
+1. Run the bridge ([details](#1-the-bridge)).
+2. Register it in Claude Code:
+   `claude mcp add --transport http --scope user firefox http://127.0.0.1:47615/mcp`
+3. Download the signed
+   [`goupil-0.1.0.xpi`](https://github.com/Skollforge/goupil/releases/download/v0.1.0/goupil-0.1.0.xpi),
+   open it with Firefox (or drag it onto a Firefox window) and click **Add**.
+4. Ask Claude Code to do something in Firefox. 🦊
 
 ## How it works
 
@@ -48,6 +71,23 @@ Claude Code ──HTTP (MCP)──► Python bridge ◄──WebSocket── Fir
   extension or Claude Code (`Origin` and `Host` headers are checked).
   Nothing is sent anywhere else; the network log lives in memory only and
   secrets in URLs are masked.
+
+### Threat model (read this)
+
+Goupil hands Claude Code your **signed-in browser**. Treat it like giving
+someone your keyboard:
+
+- The bridge has **no password**: any program running on your computer can
+  reach `127.0.0.1:47615` and drive Firefox. On a personal single-user
+  machine this adds little (such a program can already read your Firefox
+  profile), but **do not run it on a shared multi-user machine**.
+- Another Firefox extension could also connect to the bridge in place of
+  Goupil. Only install extensions you trust.
+- Web pages you visit can contain text meant to trick an AI agent
+  (*prompt injection*). Keep an eye on what Claude does, keep the
+  "Claude" group small, and use the pause button.
+- A shared secret between the bridge and the extension is planned for a
+  future version.
 
 ## Known limits (Firefox vs Chrome)
 
@@ -93,9 +133,19 @@ The tools then appear as `mcp__firefox__*` in new sessions.
 
 ### 3. The extension
 
-Release Firefox only installs extensions **signed by Mozilla**. Grab the
-signed `.xpi` from the [releases](https://github.com/Skollforge/goupil/releases),
-or sign your own build (free, "unlisted" channel) with your AMO API keys:
+Release Firefox only installs extensions **signed by Mozilla**, and
+Goupil's are. Grab the signed `.xpi` from the
+[releases](https://github.com/Skollforge/goupil/releases), open it with
+Firefox and click **Add**. On NixOS you can also install it declaratively
+with the `ExtensionSettings` policy (`installation_mode = "force_installed"`,
+`install_url` pointing to the release asset).
+
+To check a downloaded file: it is a zip archive containing
+`META-INF/cose.sig` and `META-INF/mozilla.rsa` (Mozilla's signature), and
+Firefox refuses it if a single byte was changed.
+
+You can also sign your own build (free, "unlisted" channel) with your AMO
+API keys:
 
 ```bash
 nix-shell -p web-ext            # or: npm install --global web-ext
