@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Goupil – Claude browser pilot",
-  "version": "0.1.0",
-  "description": "Lets Claude Code drive Firefox through a local MCP bridge (127.0.0.1 only). Unofficial, not affiliated with Anthropic.",
+  "name": "Goupil – browser pilot for Claude Code",
+  "version": "0.2.0",
+  "description": "Lets Claude Code drive Firefox through a local, authenticated MCP bridge (127.0.0.1 only). Unofficial, not affiliated with Anthropic.",
   "author": "Skollforge",
   "homepage_url": "https://github.com/Skollforge/goupil",
 

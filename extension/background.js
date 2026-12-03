@@ -6,12 +6,20 @@
 //  - exécute les requêtes du pont : onglets, navigation, captures d'écran,
 //    journal réseau ; délègue la lecture et les actions dans la page à
 //    content.js ;
-//  - ne laisse Claude agir que sur les onglets du groupe « Claude ».
+//  - ne laisse Claude agir que sur les onglets du groupe « Claude », hors
+//    des sites interdits par l'utilisateur ;
+//  - n'obéit qu'au VRAI pont : à chaque connexion, le pont et l'extension
+//    se prouvent mutuellement qu'ils connaissent la clé d'appairage
+//    (défi-réponse HMAC-SHA256, la clé ne circule jamais).
+//
+//  Aucun code reçu de l'extérieur n'est jamais exécuté : chaque action est
+//  écrite ici ou dans content.js (règle de Mozilla, et sécurité).
 // =============================================================================
 "use strict";
 
 const TITRE_GROUPE = "Claude";
 const PORT_PAR_DEFAUT = 47615;
+const FORMAT_CLE = /^GOUPIL-[A-Za-z0-9_-]{43}$/;
 
 // Taille maximale des captures renvoyées à Claude (au-delà, l'API les réduit
 // de toute façon) : 1568 px sur le grand côté et ~1,15 mégapixel.
@@ -27,21 +35,74 @@ let enPause = false;
 let port = PORT_PAR_DEFAUT;
 let delaiReconnexion = 1000;
 let minuteurReconnexion = null;
+let cle = "";                 // clé d'appairage (storage.local)
+let refus = false;            // dernière tentative : preuve refusée ou faux pont
+let sitesInterdits = [];      // domaines où Goupil refuse d'agir
 
 function majBadge() {
   const [texte, couleur, titre] = enPause
     ? ["II", "#b58900", "Goupil : en pause (clic pour reprendre)"]
-    : connecte
-      ? ["ON", "#2e7d32", "Goupil : connecté à Claude Code (clic pour mettre en pause)"]
-      : ["OFF", "#9e9e9e", "Goupil : pont introuvable (clic pour mettre en pause)"];
+    : !cle
+      ? ["CLÉ", "#e65100", "Goupil : pas encore appairé (voir les options de l'extension)"]
+      : connecte
+        ? ["ON", "#2e7d32", "Goupil : connecté à Claude Code (clic pour mettre en pause)"]
+        : refus
+          ? ["!!", "#c62828", "Goupil : clé refusée ou faux pont, refaire l'appairage (options)"]
+          : ["OFF", "#9e9e9e", "Goupil : pont introuvable (clic pour mettre en pause)"];
   browser.browserAction.setBadgeText({ text: texte });
   browser.browserAction.setBadgeBackgroundColor({ color: couleur });
   browser.browserAction.setTitle({ title: titre });
 }
 
+// --- Défi-réponse -----------------------------------------------------------
+const encodeur = new TextEncoder();
+
+function hex(octets) {
+  return [...new Uint8Array(octets)].map((o) => o.toString(16).padStart(2, "0")).join("");
+}
+
+async function hmacHex(texte) {
+  const k = await crypto.subtle.importKey("raw", encodeur.encode(cle), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, encodeur.encode(texte)));
+}
+
+// Comparaison en temps constant (ne révèle pas où les chaînes diffèrent)
+function egales(a, b) {
+  if (typeof a !== "string" || a.length !== b.length) return false;
+  let ecart = 0;
+  for (let i = 0; i < a.length; i++) ecart |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return ecart === 0;
+}
+
+// Messages reçus AVANT l'authentification : seule la poignée de main compte
+async function poigneeDeMain(socket, brut) {
+  let m;
+  try { m = JSON.parse(brut); } catch { socket.close(); return; }
+  if (m && m.type === "defi" && !socket.nonceExt && /^[0-9a-f]{32}$/.test(m.nonce)) {
+    socket.noncePont = m.nonce;
+    socket.nonceExt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const preuve = await hmacHex(`goupil-extension|${socket.noncePont}|${socket.nonceExt}`);
+    socket.send(JSON.stringify({ type: "preuve", nonce: socket.nonceExt, preuve,
+      version: browser.runtime.getManifest().version }));
+  } else if (m && m.type === "ok" && socket.nonceExt) {
+    const attendue = await hmacHex(`goupil-pont|${socket.nonceExt}|${socket.noncePont}`);
+    if (!egales(m.preuve, attendue)) {
+      socket.close(); // faux pont : on ne l'écoute pas
+      return;
+    }
+    socket.authentifie = true;
+    connecte = true;
+    refus = false;
+    delaiReconnexion = 1000;
+    majBadge();
+  } else {
+    socket.close();
+  }
+}
+
 function connecter() {
   clearTimeout(minuteurReconnexion);
-  if (enPause || ws) return;
+  if (enPause || ws || !cle) return;
   let socket;
   try {
     socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
@@ -50,15 +111,15 @@ function connecter() {
     return;
   }
   ws = socket;
-  socket.onopen = () => {
-    connecte = true;
-    delaiReconnexion = 1000;
-    socket.send(JSON.stringify({ type: "hello", version: browser.runtime.getManifest().version }));
-    majBadge();
+  socket.onmessage = (evenement) => {
+    if (socket.authentifie) traiter(socket, evenement.data);
+    else poigneeDeMain(socket, evenement.data);
   };
-  socket.onmessage = (evenement) => traiter(socket, evenement.data);
   socket.onclose = () => {
     if (ws === socket) ws = null;
+    // Preuve envoyée mais pas de preuve valable en retour : clé refusée
+    // par le pont, ou faux pont
+    if (socket.nonceExt && !socket.authentifie) refus = true;
     connecte = false;
     majBadge();
     planifierReconnexion();
@@ -105,21 +166,64 @@ async function traiter(socket, brut) {
 
 // Clic sur l'icône : pause / reprise (l'interrupteur de sécurité)
 browser.browserAction.onClicked.addListener(() => {
-  browser.storage.local.set({ pause: !enPause });
+  browser.storage.local.set({ pause: !enPause }).then(appliquerReglages);
 });
 
-browser.storage.onChanged.addListener((changements, zone) => {
-  if (zone !== "local") return;
-  if ("port" in changements) port = changements.port.newValue || PORT_PAR_DEFAUT;
-  if ("pause" in changements) enPause = !!changements.pause.newValue;
-  deconnecter();
-  connecter();
+// Réglages : TOUJOURS relus dans le stockage (jamais pris d'un évènement),
+// pour qu'une lecture lente au démarrage ne puisse pas écraser une valeur
+// plus récente. Renvoie true si la connexion doit être refaite.
+async function chargerReglages() {
+  const r = await browser.storage.local.get(["port", "pause", "cle", "sitesInterdits"]);
+  const nouvelleCle = FORMAT_CLE.test(r.cle || "") ? r.cle : "";
+  const nouveauPort = r.port || PORT_PAR_DEFAUT;
+  const aRefaire = nouvelleCle !== cle || nouveauPort !== port || !!r.pause !== enPause;
+  if (nouvelleCle !== cle) refus = false;
+  cle = nouvelleCle;
+  port = nouveauPort;
+  enPause = !!r.pause;
+  sitesInterdits = normaliserSites(r.sitesInterdits);
+  return aRefaire;
+}
+
+async function appliquerReglages() {
+  if (await chargerReglages()) {
+    deconnecter();
+    connecter();
+  }
+}
+
+// Changement fait par la page d'options. (Firefox ne prévient pas la page
+// qui a elle-même écrit : après une écriture d'ici, appeler appliquerReglages.)
+browser.storage.onChanged.addListener((_changements, zone) => {
+  if (zone === "local") appliquerReglages();
 });
 
-browser.runtime.onMessage.addListener((message) => {
-  if (message && message.type === "etat") return Promise.resolve({ connecte, enPause });
+// Demande de la page d'options (les pages web ne peuvent pas écrire ici)
+browser.runtime.onMessage.addListener((message, expediteur) => {
+  if (expediteur.id !== browser.runtime.id) return undefined;
+  if (message && message.type === "etat") {
+    return Promise.resolve({ connecte, enPause, appaire: !!cle, refus });
+  }
   return undefined;
 });
+
+// ---------------------------------------------------------------------------
+//  Sites interdits : Goupil n'y lit rien et n'y fait rien
+// ---------------------------------------------------------------------------
+function normaliserSites(liste) {
+  return (Array.isArray(liste) ? liste : [])
+    .map((s) => String(s).trim().toLowerCase().replace(/^\*\./, "").replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
+    .filter(Boolean);
+}
+
+function siteInterdit(url) {
+  let hote;
+  try { hote = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  return sitesInterdits.some((d) => hote === d || hote.endsWith("." + d));
+}
+
+const MESSAGE_INTERDIT = "Goupil refuse d'agir sur ce site : il figure dans la liste des sites interdits " +
+  "de l'utilisateur. Demander à l'utilisateur de le faire lui-même.";
 
 // ---------------------------------------------------------------------------
 //  Outils divers
@@ -190,8 +294,9 @@ async function ajouterAuGroupe(tabId) {
   }
 }
 
-// Vérifie qu'un onglet appartient au groupe et le renvoie
-async function ongletAutorise(tabId) {
+// Vérifie qu'un onglet appartient au groupe (et n'affiche pas un site
+// interdit, sauf { memeInterdit: true } pour le fermer ou en partir)
+async function ongletAutorise(tabId, { memeInterdit = false } = {}) {
   if (typeof tabId !== "number") throw new Error("tabId manquant : appeler tabs_context d'abord.");
   let onglet;
   try {
@@ -206,13 +311,25 @@ async function ongletAutorise(tabId) {
     throw new Error(`L'onglet ${tabId} n'est pas dans le groupe « ${TITRE_GROUPE} ». ` +
       "Créer un onglet avec tabs_create, ou demander à l'utilisateur de glisser le sien dans le groupe.");
   }
+  if (!memeInterdit && siteInterdit(onglet.url)) throw new Error(MESSAGE_INTERDIT);
   return onglet;
+}
+
+// Description d'un onglet : rien d'autre que le domaine pour un site interdit
+// (le titre d'une page de banque peut déjà en dire trop)
+function decrireOnglet(t) {
+  if (siteInterdit(t.url)) {
+    let hote = "";
+    try { hote = new URL(t.url).hostname; } catch {}
+    return `[site interdit] ${hote}`;
+  }
+  return `"${t.title || ""}" — ${t.url}`;
 }
 
 function decrireOnglets(onglets) {
   if (!onglets.length) return `Aucun onglet dans le groupe « ${TITRE_GROUPE} ». Utiliser tabs_context avec createIfEmpty:true ou tabs_create.`;
   const lignes = onglets.map((t) =>
-    `- tabId ${t.id}${t.active ? " (actif)" : ""} : "${t.title || ""}" — ${t.url}`);
+    `- tabId ${t.id}${t.active ? " (actif)" : ""} : ${decrireOnglet(t)}`);
   return `Onglets du groupe « ${TITRE_GROUPE} » :\n${lignes.join("\n")}`;
 }
 
@@ -368,7 +485,7 @@ function masquerUrl(brute) {
 }
 
 function noterRequete(details, erreur) {
-  if (details.tabId < 0) return;
+  if (details.tabId < 0 || siteInterdit(details.url)) return;
   let entree = reseau.get(details.tabId);
   if (details.type === "main_frame") {
     let hote = "";
@@ -401,88 +518,6 @@ browser.tabs.onRemoved.addListener((tabId) => {
 });
 
 // ---------------------------------------------------------------------------
-//  javascript_tool : code exécuté dans le monde isolé de l'extension
-//
-//  Sémantique « console » : valeur de la dernière expression, await possible.
-//  On essaie trois enveloppes ; une erreur de syntaxe est détectée avant toute
-//  exécution, donc le code ne s'exécute jamais deux fois. Les erreurs à
-//  l'exécution sont attrapées DANS l'enveloppe et renvoyées comme valeur.
-// ---------------------------------------------------------------------------
-const SERIALISEUR = `function __pilote_ser(v) {
-  const vus = new WeakSet();
-  const txt = JSON.stringify(v, (k, x) => {
-    if (typeof x === "bigint") return x.toString() + "n";
-    if (typeof x === "function") return "[fonction " + (x.name || "anonyme") + "]";
-    if (x === undefined) return "[undefined]";
-    if (x && typeof x === "object") {
-      if (typeof Node !== "undefined" && x instanceof Node) return "[" + (x.nodeName || "Node") + "] " + String(x.outerHTML || x.textContent || "").slice(0, 300);
-      if (vus.has(x)) return "[circulaire]";
-      vus.add(x);
-    }
-    return x;
-  });
-  return { __valeur: v === undefined ? "undefined" : txt === undefined ? String(v) : txt };
-}`;
-
-function enveloppe(corps) {
-  return `(async () => {
-${SERIALISEUR}
-try {
-  const __v = await (async () => {
-${corps}
-  })();
-  return __pilote_ser(__v);
-} catch (__e) {
-  return { __erreur: String(__e) + (__e && __e.stack ? "\\n" + __e.stack : "") };
-}
-})();`;
-}
-
-// Candidats, du plus probable au moins probable :
-//  1. tout le code est une seule expression ;
-//  2. coupure au dernier « ; » ou saut de ligne, puis au précédent… (20 max) :
-//     ce qui suit la coupure est la dernière expression, renvoyée ;
-//  3. le code tel quel (pas de valeur : « undefined »).
-// Une coupure au mauvais endroit (dans une chaîne, une boucle for…) donne
-// une erreur de syntaxe : elle est simplement écartée.
-const MOT_CLE_INSTRUCTION = /^(const|let|var|if|else|for|while|do|return|function|class|try|catch|finally|throw|switch|case|break|continue|\}|\/\/|\/\*|import|export)\b/;
-
-function candidats(code) {
-  const propre = code.trim().replace(/;+\s*$/, "");
-  const liste = [`return (\n${propre}\n);`];
-  let essais = 0;
-  for (let i = propre.length - 1; i > 0 && essais < 20; i--) {
-    if (propre[i] !== ";" && propre[i] !== "\n") continue;
-    const fin = propre.slice(i + 1).trim();
-    if (!fin || MOT_CLE_INSTRUCTION.test(fin)) continue;
-    essais++;
-    liste.push(`${propre.slice(0, i + 1)}\nreturn (\n${fin}\n);`);
-  }
-  liste.push(code);
-  return liste;
-}
-
-async function executerJs(onglet, code) {
-  let derniereErreur = null;
-  for (const corps of candidats(code)) {
-    let resultat;
-    try {
-      [resultat] = await browser.tabs.executeScript(onglet.id, { code: enveloppe(corps), frameId: 0 });
-    } catch (e) {
-      derniereErreur = e; // erreur de syntaxe : enveloppe suivante
-      continue;
-    }
-    if (resultat && "__erreur" in resultat) throw new Error(resultat.__erreur);
-    return resultat ? resultat.__valeur : "undefined";
-  }
-  const message = String((derniereErreur && derniereErreur.message) || derniereErreur);
-  if (/Missing host permission|cannot be scripted|not allowed/i.test(message)) {
-    throw new Error(`Cette page n'est pas accessible aux extensions (${onglet.url}).`);
-  }
-  throw new Error(`Erreur de syntaxe : ${message}`);
-}
-
-// ---------------------------------------------------------------------------
 //  Les actions appelées par le pont (mêmes noms que les outils MCP)
 // ---------------------------------------------------------------------------
 const ACTIONS = {
@@ -508,7 +543,7 @@ const ACTIONS = {
   },
 
   async tabs_close({ tabId }) {
-    await ongletAutorise(tabId);
+    await ongletAutorise(tabId, { memeInterdit: true });
     await browser.tabs.remove(tabId);
     return `Onglet ${tabId} fermé.\n\n${decrireOnglets(await ongletsDuGroupe())}`;
   },
@@ -522,7 +557,8 @@ const ACTIONS = {
       await ACTIONS.tabs_context({ createIfEmpty: true });
       tabId = (await ongletsDuGroupe())[0].id;
     }
-    await ongletAutorise(tabId);
+    // On a le droit de QUITTER un site interdit, pas d'y aller
+    await ongletAutorise(tabId, { memeInterdit: true });
     reperes.delete(tabId);
     if (url === "back") {
       await browser.tabs.goBack(tabId);
@@ -530,10 +566,18 @@ const ACTIONS = {
       await browser.tabs.goForward(tabId);
     } else {
       if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
+      // Uniquement des pages web : ni « javascript: » (ce serait du code),
+      // ni « file: », « data: », « about: »…
+      if (!/^https?:\/\//i.test(url) && url !== "about:blank") {
+        throw new Error("Seules les adresses http:// et https:// sont autorisées.");
+      }
+      if (siteInterdit(url)) throw new Error(MESSAGE_INTERDIT);
       await browser.tabs.update(tabId, { url });
     }
     await dormir(200);
     await attendreChargement(tabId);
+    // Arrivé sur un site interdit (redirection, historique) : on n'en dit rien
+    if (siteInterdit((await browser.tabs.get(tabId)).url)) throw new Error(MESSAGE_INTERDIT);
     const onglet = await browser.tabs.get(tabId);
     const ajout = sansOnglet ? "\n\n" + decrireOnglets(await ongletsDuGroupe()) : "";
     return `Onglet ${tabId} : "${onglet.title || ""}" — ${onglet.url}${ajout}`;
@@ -570,7 +614,7 @@ const ACTIONS = {
         reperes.delete(tabId);
         await attendreChargement(tabId, 15000);
         const charge = await browser.tabs.get(tabId);
-        return `${resultat}\nLa page a changé : "${charge.title || ""}" — ${charge.url}`;
+        return `${resultat}\nLa page a changé : ${decrireOnglet(charge)}`;
       }
     }
     return resultat;
@@ -595,11 +639,6 @@ const ACTIONS = {
   async get_page_text({ tabId }) {
     await ongletAutorise(tabId);
     return versPage(tabId, { cmd: "get_page_text" });
-  },
-
-  async javascript_tool({ text, tabId }) {
-    const onglet = await ongletAutorise(tabId);
-    return executerJs(onglet, text);
   },
 
   async read_console_messages(params) {
@@ -634,9 +673,12 @@ const ACTIONS = {
 // ---------------------------------------------------------------------------
 //  Démarrage
 // ---------------------------------------------------------------------------
-browser.storage.local.get(["port", "pause"]).then((reglages) => {
-  port = reglages.port || PORT_PAR_DEFAUT;
-  enPause = !!reglages.pause;
+// Première installation : on ouvre les options pour guider l'appairage
+browser.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "install") browser.runtime.openOptionsPage();
+});
+
+chargerReglages().then(() => {
   majBadge();
   connecter();
 });

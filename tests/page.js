@@ -11,5 +11,14 @@ document.getElementById("formulaire").addEventListener("submit", (e) => {
   window.etatTest.soumis = true;
   journal("formulaire soumis");
 });
+// Géométrie de la carte, lisible par get_page_text (test du clic par coordonnées)
+function geometrie() {
+  const r = document.getElementById("carte").getBoundingClientRect();
+  document.getElementById("geo").textContent =
+    `geo ${Math.round(r.x + r.width / 2)} ${Math.round(r.y + r.height / 2)} ${innerWidth} ${innerHeight} geo`;
+}
+geometrie();
+addEventListener("resize", geometrie);
+addEventListener("scroll", geometrie);
 console.log("page de test chargée");
 console.error("erreur de test volontaire");
