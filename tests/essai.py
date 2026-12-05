@@ -143,12 +143,12 @@ async def outils():
 
             err, t, _ = await appel("form_input", ref=ref_nom, value="Zorglub", tabId=tab)
             verifier("form_input texte", not err, t)
-            err, t, _ = await appel("form_input", ref=ref_pays, value="Canada", tabId=tab)
-            verifier("form_input select", not err and "Canada" in t, t)
+            err, t, _ = await appel("form_input", ref=ref_pays, value="Japon", tabId=tab)
+            verifier("form_input select", not err and "Japon" in t, t)
             err, t, _ = await appel("form_input", ref=ref_accord, value=True, tabId=tab)
             verifier("form_input case", not err and "cochée" in t, t)
             err, t, _ = await appel("read_page", tabId=tab, filter="interactive")
-            verifier("valeurs posées visibles", 'value="Zorglub"' in t and 'value="Canada"' in t and "checked" in t, t)
+            verifier("valeurs posées visibles", 'value="Zorglub"' in t and 'value="Japon"' in t and "checked" in t, t)
 
             # --- Mots de passe : jamais écrits par Goupil ---
             err, t, _ = await appel("form_input", ref=ref_mdp, value="secret", tabId=tab)
