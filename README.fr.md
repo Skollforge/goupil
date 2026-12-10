@@ -373,6 +373,11 @@ projets.
 - Développé par Claude Opus 5.5, Anthropic · sous la supervision de
   Skollforge · © Skollforge — vibe coding 2026\*
 - 95 % vibe coding.
+- **Relu par** : 6 relecteurs IA Claude Opus 5.5, Anthropic (qualité, performance,
+  sécurité, privilèges, confidentialité, infos personnelles) · relecteur hors
+  Anthropic Qwen3-Coder, Alibaba, en local (sécurité et qualité) · outils
+  Bandit, Ruff, ShellCheck, deadnix, gitleaks, statix — relecture complète de
+  la v0.3.0, 10/12/2026 : 6 problèmes critiques ou importants trouvés, 6 corrigés.
 
 \* *Développement assisté par IA, sous la supervision d'un humain qui
 oriente, teste et valide.*
