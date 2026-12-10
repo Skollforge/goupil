@@ -189,7 +189,11 @@ $("revoquer").addEventListener("click", async () => {
 
 // --- Enregistrer ---------------------------------------------------------------
 $("enregistrer").addEventListener("click", async () => {
-  const sitesInterdits = $("sites").value.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+  // Même forme que dans background.js : « https://*.banque.fr/x » → « banque.fr »
+  const sitesInterdits = $("sites").value.split(/\s+/)
+    .map((s) => s.trim().replace(/^[a-z]+:\/\//i, "").replace(/^\*\./, "").replace(/\/.*$/, ""))
+    .map((s) => { try { return new URL("https://" + s).hostname.toLowerCase().replace(/\.$/, ""); } catch { return ""; } })
+    .filter(Boolean);
   await browser.storage.local.set({ pause: $("pause").checked, sitesInterdits });
   $("enregistre").textContent = T.enregistre;
   setTimeout(() => { $("enregistre").textContent = ""; afficherEtat(); }, 1500);

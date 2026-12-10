@@ -25,14 +25,19 @@
   let consoleCoupee = false;   // site interdit : on ne note rien du tout
 
   // Sur un site interdit, Goupil ne garde même pas la console en mémoire
-  browser.storage.local.get("sitesInterdits").then(({ sitesInterdits }) => {
+  // (liste déjà normalisée par les options ; relue si elle change)
+  function couperSiInterdit(sitesInterdits) {
     const hote = location.hostname.toLowerCase().replace(/\.$/, "");
     const liste = (sitesInterdits || []).map((d) => String(d).toLowerCase().replace(/\.$/, ""));
     if (liste.some((d) => hote === d || hote.endsWith("." + d))) {
       consoleCoupee = true;
       consoleJournal.length = 0;
     }
-  }, () => {});
+  }
+  browser.storage.local.get("sitesInterdits").then(({ sitesInterdits }) => couperSiInterdit(sitesInterdits), () => {});
+  browser.storage.onChanged.addListener((changes, zone) => {
+    if (zone === "local" && changes.sitesInterdits) couperSiInterdit(changes.sitesInterdits.newValue);
+  });
 
   // Aperçu BORNÉ d'une valeur : jamais d'objet sérialisé en entier (une page
   // qui logue un gros état à chaque image ne doit pas ramer à cause de nous)
@@ -248,7 +253,7 @@
       const type = (el.getAttribute("type") || "").toLowerCase();
       if (type && !["text", "submit", "button", "checkbox", "radio"].includes(type)) morceaux.push(`type=${type}`);
       if (["checkbox", "radio"].includes(type)) morceaux.push(el.checked ? "checked" : "unchecked");
-      else if (type === "password") { if (el.value) morceaux.push('value="••••"'); }
+      else if (estMotDePasse(el)) { if (el.value) morceaux.push('value="••••"'); }
       else if (el.value && !["submit", "button", "reset"].includes(type)) morceaux.push(`value="${compacter(el.value, 100)}"`);
       if (el.placeholder && el.placeholder !== nom) morceaux.push(`placeholder="${compacter(el.placeholder, 80)}"`);
     }
