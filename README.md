@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/Skollforge/goupil/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Skollforge/goupil?label=release"></a>
   <img alt="Signed by Mozilla" src="https://img.shields.io/badge/signed%20by-Mozilla-ff7139?logo=firefoxbrowser&logoColor=white">
-  <img alt="Firefox 139+" src="https://img.shields.io/badge/Firefox-139%2B-blue">
+  <img alt="Firefox 140+" src="https://img.shields.io/badge/Firefox-140%2B-blue">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://ko-fi.com/skollforge"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=kofi&logoColor=white"></a>
 </p>
@@ -29,6 +29,25 @@ any other add-on, no developer settings needed. Add-on ID:
 **🔐 Locked down since 0.2.0**: only Claude Code (with its token) can talk
 to the bridge, and the bridge and the extension prove to each other who they
 are before anything happens. See [Security](#security).
+
+## About: what works today
+
+| Platform | State |
+|---|---|
+| **Linux** + Claude Code | ✅ works |
+| Claude Desktop (any OS) | ⏳ coming in 0.3 |
+| Windows, macOS | ⚠️ untested |
+| Firefox installed as a Flatpak | ⚠️ not supported yet |
+| Firefox for Android | ❌ not supported |
+
+- Claude only drives Firefox **while it is open**.
+- **Why no Android?** Firefox for Android has neither native messaging nor
+  tab groups, which Goupil relies on to stay locked down. Making it work
+  would mean opening security holes, so we won't.
+- **Privacy**: Goupil collects nothing, not even crash reports, and sends
+  nothing to the project. The only thing that leaves your computer is what
+  Claude reads in a page, which goes to the AI provider through your own
+  Claude client, exactly as if you had pasted it there yourself.
 
 ## Quick start
 

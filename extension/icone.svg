@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
-  <!-- Icône de Goupil : un renard enroulé autour d'une étincelle -->
+  <!-- Icône de Goupil : un renard enroulé autour de « AI », centré sur 48,48 -->
   <circle cx="48" cy="48" r="46" fill="#1c1b22"/>
   <!-- Corps et queue : un anneau orange qui fait le tour -->
   <path d="M26.8 26.8 A30 30 0 1 1 18 48" fill="none" stroke="#ff7139" stroke-width="12" stroke-linecap="round"/>
@@ -18,6 +18,9 @@
     <circle cx="-5" cy="-1" r="1.8" fill="#1c1b22"/>
     <circle cx="5" cy="-1" r="1.8" fill="#1c1b22"/>
   </g>
-  <!-- Étincelle au centre -->
-  <path d="M50 35 C51.5 45 53 47 64 49 C53 51 51.5 53 50 63 C48.5 53 47 51 36 49 C47 47 48.5 45 50 35 Z" fill="#fff2e6"/>
+  <!-- « AI » au centre : de x 37 à 59 et de y 38 à 58, donc centré pile sur 48,48 -->
+  <g fill="none" stroke="#fff2e6" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M37 58 L44 38 L51 58 M39.45 51 L48.55 51"/>
+    <path d="M59 38 L59 58"/>
+  </g>
 </svg>
