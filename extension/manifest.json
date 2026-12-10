@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Goupil – browser pilot for Claude",
   "version": "0.3.0",
-  "description": "Lets Claude drive your everyday Firefox through a local, authenticated bridge. Nothing leaves your computer. Unofficial.",
+  "description": "Lets Claude Code drive your everyday Firefox through a local bridge: one prompt to connect, no network port. Unofficial.",
   "author": "Skollforge",
   "homepage_url": "https://github.com/Skollforge/goupil",
 
@@ -10,7 +10,7 @@
     "gecko": {
       "id": "goupil@skollforge.github.io",
       "strict_min_version": "140.0",
-      "data_collection_permissions": { "required": ["none"] }
+      "data_collection_permissions": { "required": ["websiteContent", "browsingActivity"] }
     }
   },
 

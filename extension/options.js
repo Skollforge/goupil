@@ -11,16 +11,16 @@
 // du travail est fait par « goupil.py installer », toujours identique.
 function prompt(fr) {
   const { url, sha256 } = GOUPIL_PY;
-  const fichier = "~/.local/share/goupil/goupil.py";
+  const fichier = "~/.local/share/goupil/goupil.py.new";   // provisoire tant que l'empreinte n'est pas vérifiée
   return fr ? `Relie-toi à mon Firefox grâce à l'extension Goupil, sur ce PC Linux. Exécute exactement ces étapes, sans rien improviser ni sauter :
 
 1. Télécharge le pont de Goupil (avec curl, ou wget si curl est absent) :
    mkdir -p ~/.local/share/goupil && curl -fsSL -o ${fichier} ${url}
 
-2. Vérifie son empreinte SHA-256. Si elle ne correspond pas, arrête tout, efface le fichier et préviens-moi :
-   echo "${sha256}  $HOME/.local/share/goupil/goupil.py" | sha256sum -c -
+2. Vérifie son empreinte SHA-256. Si elle ne correspond pas, arrête tout, efface ce fichier .new sans le lancer et préviens-moi :
+   echo "${sha256}  $HOME/.local/share/goupil/goupil.py.new" | sha256sum -c -
 
-3. Lance l'installation. Elle attend que je clique « Autoriser » dans Firefox : laisse-lui jusqu'à 3 minutes.
+3. Lance l'installation (elle met le pont à sa place et efface le .new). Elle attend que je clique « Autoriser » dans Firefox : laisse-lui jusqu'à 3 minutes.
    python3 ${fichier} installer
 
 4. Dis-moi ce qui s'est passé, puis demande-moi de te relancer (ou de taper /mcp) pour que les outils Firefox apparaissent.
@@ -31,10 +31,10 @@ Code source et explications : https://github.com/Skollforge/goupil (licence MIT)
 1. Download Goupil's bridge (with curl, or wget if curl is missing):
    mkdir -p ~/.local/share/goupil && curl -fsSL -o ${fichier} ${url}
 
-2. Check its SHA-256 fingerprint. If it does not match, stop, delete the file and tell me:
-   echo "${sha256}  $HOME/.local/share/goupil/goupil.py" | sha256sum -c -
+2. Check its SHA-256 fingerprint. If it does not match, stop, delete that .new file without running it, and tell me:
+   echo "${sha256}  $HOME/.local/share/goupil/goupil.py.new" | sha256sum -c -
 
-3. Run the installer. It waits for me to click "Allow" in Firefox: give it up to 3 minutes.
+3. Run the installer (it puts the bridge in place and deletes the .new file). It waits for me to click "Allow" in Firefox: give it up to 3 minutes.
    python3 ${fichier} installer
 
 4. Tell me what happened, then ask me to restart you (or type /mcp) so the Firefox tools show up.
@@ -51,7 +51,7 @@ const TEXTES = {
     etape1: "Clique « Copier le prompt » ci-dessous.",
     etape2: "Colle-le dans Claude Code et laisse-le faire.",
     etape3: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre, puis relance Claude Code.",
-    transparence: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans ~/.local/share/goupil/. Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Rien n'est installé ailleurs, rien ne demande de mot de passe administrateur, aucun port réseau n'est ouvert.",
+    transparence: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans ~/.local/share/goupil/. Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Ailleurs, seules deux petites déclarations sont écrites, pour Firefox et pour Claude Code. Pas de mot de passe administrateur, aucun port réseau ouvert.",
     copier: "Copier le prompt", copie: "Copié ✔ — colle-le dans Claude Code.",
     voirPrompt: "Voir le prompt avant de le copier",
     manuel: "Tu préfères le faire toi-même ? Les mêmes commandes, à la main, sont dans le README (GitHub).",
@@ -67,7 +67,7 @@ const TEXTES = {
     etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude Code » ci-dessous.",
     etatMaj: "● Le pont doit être mis à jour : refais la connexion ci-dessous (même prompt, il remplace l'ancien).",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
-    aproposIntro: "Goupil laisse Claude piloter ton Firefox de tous les jours, à travers un petit programme local, le pont. Rien ne quitte ton ordinateur.",
+    aproposIntro: "Goupil laisse Claude piloter ton Firefox de tous les jours, à travers un petit programme local, le pont. Rien n'est envoyé au projet ; ce que Claude lit part chez le fournisseur de l'IA par ton propre client Claude.",
     version: "Version", auteur: "Auteur", licence: "Licence", code: "Code source", soutien: "Soutenir le projet",
     credits: "Le pont n'utilise que la bibliothèque standard de Python. Icônes : Skollforge.",
     nonAffilie: "Projet indépendant, non affilié à Anthropic ni à Mozilla. Extension signée par Mozilla.",
@@ -90,7 +90,7 @@ const TEXTES = {
     etape1: "Click “Copy the prompt” below.",
     etape2: "Paste it into Claude Code and let it work.",
     etape3: "Click “Allow” in the Goupil window that opens, then restart Claude Code.",
-    transparence: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in ~/.local/share/goupil/. Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Nothing is installed anywhere else, no administrator password is asked, no network port is opened.",
+    transparence: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in ~/.local/share/goupil/. Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Elsewhere, only two small declarations are written, for Firefox and for Claude Code. No administrator password, no network port opened.",
     copier: "Copy the prompt", copie: "Copied ✔ — paste it into Claude Code.",
     voirPrompt: "See the prompt before copying it",
     manuel: "Prefer doing it yourself? The same commands, by hand, are in the README (GitHub).",
@@ -106,7 +106,7 @@ const TEXTES = {
     etatOff: "● Not connected to Claude yet: see “Connect to Claude Code” below.",
     etatMaj: "● The bridge needs an update: connect again below (same prompt, it replaces the old one).",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
-    aproposIntro: "Goupil lets Claude drive your everyday Firefox through a small local program, the bridge. Nothing leaves your computer.",
+    aproposIntro: "Goupil lets Claude drive your everyday Firefox through a small local program, the bridge. Nothing is sent to the project; what Claude reads goes to the AI provider through your own Claude client.",
     version: "Version", auteur: "Author", licence: "License", code: "Source code", soutien: "Support the project",
     credits: "The bridge only uses Python's standard library. Icons: Skollforge.",
     nonAffilie: "Independent project, not affiliated with Anthropic or Mozilla. Extension signed by Mozilla.",

@@ -249,7 +249,7 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
 | Claude wandering off into your other tabs | "Claude" group only; blocked sites; `navigate` limited to `http(s)://` |
 | Typing or reading passwords | refused (`form_input`, `type`, `key`); content shown as `••••` |
 | Running arbitrary code in pages | no `javascript_tool` (Mozilla forbids it, and it is exactly what an attacker would want) |
-| Secrets in network log URLs | sensitive parameters (`token`, `key`, `session`…) masked; log kept in memory only |
+| Secrets in addresses (login tokens, OAuth codes, magic links) | sensitive parameters (`token`, `code`, `session`, `state`…) masked, after `#` too, in every address shown to Claude; network log in memory only, nothing logged for a blocked site |
 
 **Out of reach**: malicious software already running under your account
 (it can already read your Firefox profile) and prompt injection (see above).
@@ -314,9 +314,13 @@ the authorization. Only the extension remains, to be removed in Firefox
 
 ## Privacy
 
-- Goupil collects **nothing**: no statistics, no crash reports, no data
+- The project collects **nothing**: no statistics, no crash reports, no data
   sent to the project. There is no Goupil server.
 - The bridge keeps **no log** on disk.
+- At install time, Firefox tells you that Goupil transmits **website
+  content** and **browsing activity**: that is the honest declaration of what
+  follows. This data goes to the bridge, then to your Claude client, never to
+  the project.
 - The only thing that leaves your computer is what **Claude reads** in a
   page (text, screenshots): it goes to the AI provider **through your own
   Claude client**, exactly as if you had pasted it there yourself. Claude

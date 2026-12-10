@@ -3,7 +3,7 @@
 #  empreinte.sh — grave l'empreinte SHA-256 de pont/goupil.py dans
 #  l'extension (extension/empreinte.js).
 #
-#  Pourquoi : quand l'utilisateur clique « Connecter », l'extension donne à
+#  Pourquoi : quand l'utilisateur clique « Copier le prompt », l'extension donne à
 #  Claude Code l'adresse de goupil.py ET son empreinte. Claude Code vérifie
 #  l'empreinte avant de lancer le fichier. L'extension étant signée par
 #  Mozilla, personne ne peut changer cette empreinte : un goupil.py modifié
