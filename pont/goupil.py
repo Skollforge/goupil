@@ -1,576 +1,1015 @@
 #!/usr/bin/env python3
 # =============================================================================
-#  goupil.py — pont entre Claude Code (MCP) et l'extension Firefox
+#  goupil.py — le pont entre Claude et l'extension Firefox « Goupil »
 #
-#  Un seul processus, un seul port, uniquement sur 127.0.0.1 :
-#    /mcp : serveur MCP « streamable HTTP » pour Claude Code (sans état :
-#           un redémarrage du pont ne casse pas les sessions de Claude)
-#    /ws  : WebSocket où se connecte l'extension Firefox
+#  Un seul fichier, uniquement la bibliothèque standard de Python (3.8 ou
+#  plus récent) : rien d'autre à installer. Il a plusieurs rôles, selon la
+#  façon dont il est lancé :
 #
-#  Le pont ne fait que traduire : chaque outil MCP devient une requête
-#  { id, method, params } envoyée à l'extension, qui répond
-#  { id, result } ou { id, error }.
+#    hôte         Firefox le lance lui-même (« native messaging ») quand
+#                 l'extension démarre, et l'arrête quand Firefox se ferme.
+#                 Il parle à l'extension par son entrée et sa sortie
+#                 standard, et ouvre une prise privée (socket Unix) pour
+#                 Claude.
+#    mcp          Claude Code le lance (serveur MCP « stdio ») : il reçoit
+#                 les demandes de Claude et les relaie à l'hôte par la prise.
+#    installer    se copie dans ~/.local/share/goupil/, se déclare à Firefox,
+#                 s'enregistre dans Claude Code, puis demande ton accord
+#                 dans Firefox (bouton « Autoriser »).
+#    etat         diagnostic : qu'est-ce qui est en place, qu'est-ce qui manque ?
+#    desinstaller retire tout ce que « installer » a posé.
 #
-#  Sécurité : seuls Claude Code et la VRAIE extension peuvent parler au pont,
-#  et l'extension n'obéit qu'au VRAI pont.
-#    - /mcp exige le jeton « Authorization: Bearer … » (fichier
-#           ~/.config/goupil/jeton, droits 600) ; il refuse aussi tout Host
-#           autre que 127.0.0.1/localhost (anti « DNS rebinding ») et toute
-#           requête venant d'une page web (Origin) ;
-#    - /ws  n'accepte que l'en-tête Origin « moz-extension://… », puis le
-#           pont et l'extension se prouvent MUTUELLEMENT qu'ils connaissent
-#           la clé d'appairage (~/.config/goupil/cle-extension) par un
-#           défi-réponse HMAC-SHA256 : la clé ne circule jamais.
+#  Le trajet d'une demande :
+#    Claude Code ⇄ goupil.py mcp ⇄ prise privée ⇄ goupil.py hôte ⇄ Firefox
 #
-#  Commandes : goupil [servir] | appairer | jeton | etat | renouveler jeton|cle
+#  Sécurité :
+#    - aucun port réseau : rien n'écoute sur 127.0.0.1 ni ailleurs ;
+#    - la prise vit dans $XDG_RUNTIME_DIR/goupil/ (dossier 700) : seul ton
+#      compte peut la joindre (pas les autres comptes, pas les applis Flatpak
+#      à qui on ne l'a pas ouverte) ;
+#    - Firefox ne lance l'hôte que pour l'extension Goupil
+#      (« allowed_extensions » du manifeste) : impossible de se faire passer
+#      pour le pont auprès de l'extension ;
+#    - Claude n'est servi qu'après ton accord, donné une fois dans Firefox ;
+#    - l'hôte ne relaie que les outils connus, rien d'autre ;
+#    - aucun journal sur le disque, aucune télémétrie.
+#
+#  Code source : https://github.com/Skollforge/goupil — licence MIT.
 # =============================================================================
 from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import hmac
 import itertools
 import json
-import logging
 import os
-import re
 import secrets
+import shutil
+import socket
+import stat
+import struct
+import subprocess
 import sys
-import urllib.request
+import threading
+import time
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
-import uvicorn
-from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ImageContent, TextContent
-from starlette.responses import JSONResponse
-from starlette.websockets import WebSocket, WebSocketDisconnect
+VERSION = "0.3.0"
 
-# SDK MCP 1.x (FastMCP) ou 2.x (MCPServer, réglages HTTP passés à l'app)
-# ToolError : erreur d'outil dont le MESSAGE est transmis à Claude (en 2.x,
-# toute autre exception devient un vague « Error executing tool … »)
-try:
-    from mcp.server.mcpserver import MCPServer as ServeurMCP
-    from mcp.server.mcpserver.exceptions import ToolError
-    MCP_2 = True
-except ImportError:
-    from mcp.server.fastmcp import FastMCP as ServeurMCP
-    from mcp.server.fastmcp.exceptions import ToolError
-    MCP_2 = False
+NOM_HOTE = "goupil"                       # nom de l'hôte natif pour Firefox
+ID_EXTENSION = "goupil@skollforge.github.io"
+NOM_MCP = "firefox"                       # outils « mcp__firefox__* » dans Claude
 
-journal = logging.getLogger("goupil")
+DELAI_ACTION = 90.0          # une action dans Firefox (page lente comprise)
+DELAI_AUTORISATION = 120.0   # le temps de cliquer « Autoriser » dans Firefox
+DELAI_ATTENTE_HOTE = 45.0    # installer : le temps que Firefox lance l'hôte (il réessaie toutes les 10 s)
 
-VERSION = "0.2.0"
-PORT_PAR_DEFAUT = 47615
+# Versions du protocole MCP comprises. Deux générations :
+#  - « moderne » (2026-07-28 et après) : sans poignée de main, chaque requête
+#    porte sa version dans _meta ; le client sonde d'abord par server/discover ;
+#  - « ancienne » (2025-11-25 et avant) : poignée de main « initialize ».
+VERSIONS_MODERNES = ["2026-07-28"]
+VERSIONS_ANCIENNES = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+CLE_VERSION = "io.modelcontextprotocol/protocolVersion"
+CACHE_OUTILS = {"ttlMs": 3600000, "cacheScope": "public"}   # la liste ne change jamais
 
-# Délai maximal pour que l'extension réponde au défi d'authentification
-DELAI_POIGNEE = 10.0
-
-
-# ---------------------------------------------------------------------------
-#  Secrets : jeton de Claude Code et clé d'appairage de l'extension
-#
-#  Deux fichiers de ~/.config/goupil/ (dossier 700, fichiers 600), créés au
-#  premier besoin avec 256 bits d'aléa. Relus à chaque usage : une commande
-#  « goupil renouveler … » prend effet sans redémarrer le pont.
-# ---------------------------------------------------------------------------
-SECRETS = {
-    # nom : (fichier, préfixe lisible)
-    "jeton": ("jeton", "goupil_"),
-    "cle": ("cle-extension", "GOUPIL-"),
-}
+INSTRUCTIONS = (
+    "Pilote le Firefox de l'utilisateur (ses sessions sont connectées). "
+    "Commencer par tabs_context, travailler dans ses propres onglets "
+    "(tabs_create) et les fermer en fin de tâche. Préférer read_page/find/"
+    "get_page_text aux captures d'écran pour lire une page."
+)
 
 
-def dossier_config() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return Path(base) / "goupil"
-
-
-def ecrire_secret(chemin: Path, valeur: str) -> None:
-    """Écrit un secret de façon atomique, lisible par l'utilisateur seul."""
-    chemin.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(chemin.parent, 0o700)
-    provisoire = chemin.with_name(chemin.name + ".tmp")
-    # O_EXCL : on refuse de réutiliser un fichier provisoire existant
-    try:
-        os.unlink(provisoire)
-    except FileNotFoundError:
-        pass
-    fd = os.open(provisoire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(valeur + "\n")
-    os.replace(provisoire, chemin)
-
-
-def secret(nom: str, renouveler: bool = False) -> str:
-    """Renvoie le secret demandé (le crée s'il n'existe pas)."""
-    fichier, prefixe = SECRETS[nom]
-    chemin = dossier_config() / fichier
-    if not renouveler:
-        try:
-            valeur = chemin.read_text().strip()
-            if valeur:
-                if chemin.stat().st_mode & 0o077:
-                    os.chmod(chemin, 0o600)  # droits trop larges : on resserre
-                return valeur
-        except FileNotFoundError:
-            pass
-    valeur = prefixe + secrets.token_urlsafe(32)  # 32 octets = 256 bits
-    ecrire_secret(chemin, valeur)
-    return valeur
-
-
-def hmac_hex(cle: str, texte: str) -> str:
-    return hmac.new(cle.encode(), texte.encode(), hashlib.sha256).hexdigest()
-
-
-# Délai maximal d'une action côté navigateur (le chargement d'une page lente
-# compris). Au-delà, Claude reçoit une erreur claire au lieu d'attendre.
-DELAI_ACTION = 90.0
-
-
-class Extension:
-    """Connexion à l'extension Firefox (une seule à la fois)."""
-
-    def __init__(self) -> None:
-        self.ws: Optional[WebSocket] = None
-        self.version = "?"
-        self.attentes: dict[int, asyncio.Future] = {}
-        self.compteur = itertools.count(1)
-
-    async def accueillir(self, ws: WebSocket) -> None:
-        """Gère la vie d'une connexion WebSocket de l'extension."""
-        origine = ws.headers.get("origin", "")
-        if not origine.startswith("moz-extension://"):
-            journal.warning("Connexion /ws refusée (Origin=%r)", origine)
-            await ws.close(code=1008)  # 1008 = violation de politique
-            return
-        await ws.accept()
-
-        # Défi-réponse AVANT tout le reste : une connexion non authentifiée
-        # ne peut ni recevoir d'ordres ni chasser la vraie extension
-        version = await self.authentifier(ws)
-        if version is None:
-            await ws.close(code=1008)
-            return
-
-        # Une nouvelle connexion remplace l'ancienne (Firefox relancé…)
-        ancienne, self.ws = self.ws, ws
-        self.version = version
-        if ancienne is not None:
-            await ancienne.close(code=1000)
-        journal.info("Extension authentifiée et connectée (version %s)", version)
-
-        try:
-            while True:
-                message = json.loads(await ws.receive_text())
-                attente = self.attentes.pop(message.get("id"), None)
-                if attente is not None and not attente.done():
-                    attente.set_result(message)
-        except (WebSocketDisconnect, RuntimeError):
-            pass
-        finally:
-            if self.ws is ws:
-                self.ws = None
-                # Débloque les outils en cours : l'extension est partie
-                for attente in self.attentes.values():
-                    if not attente.done():
-                        attente.set_exception(ErreurPilote("Connexion avec Firefox perdue."))
-                self.attentes.clear()
-            journal.info("Extension déconnectée")
-
-    async def authentifier(self, ws: WebSocket) -> Optional[str]:
-        """Preuves mutuelles de connaissance de la clé d'appairage.
-
-        1. pont → extension : { type: "defi", nonce: Np }
-        2. extension → pont : { type: "preuve", nonce: Ne, preuve: HMAC(clé, "goupil-extension|Np|Ne") }
-        3. pont → extension : { type: "ok", preuve: HMAC(clé, "goupil-pont|Ne|Np") }
-        Renvoie la version de l'extension, ou None si elle échoue.
-        """
-        nonce_pont = secrets.token_hex(16)
-        try:
-            await ws.send_text(json.dumps({"type": "defi", "nonce": nonce_pont, "version": VERSION}))
-            reponse = json.loads(await asyncio.wait_for(ws.receive_text(), DELAI_POIGNEE))
-        except (asyncio.TimeoutError, WebSocketDisconnect, RuntimeError, ValueError):
-            journal.warning("Connexion /ws refusée : pas de réponse au défi")
-            return None
-        if not isinstance(reponse, dict) or reponse.get("type") != "preuve":
-            journal.warning("Connexion /ws refusée : extension non appairée (lancer « goupil appairer »)")
-            return None
-        nonce_ext = str(reponse.get("nonce", ""))
-        if not re.fullmatch(r"[0-9a-f]{32}", nonce_ext):
-            journal.warning("Connexion /ws refusée : défi mal formé")
-            return None
-        cle = secret("cle")
-        attendue = hmac_hex(cle, f"goupil-extension|{nonce_pont}|{nonce_ext}")
-        if not hmac.compare_digest(attendue, str(reponse.get("preuve", ""))):
-            journal.warning("Connexion /ws refusée : mauvaise clé d'appairage")
-            return None
-        await ws.send_text(json.dumps({"type": "ok", "preuve": hmac_hex(cle, f"goupil-pont|{nonce_ext}|{nonce_pont}")}))
-        return str(reponse.get("version", "?"))[:20]
-
-    async def appeler(self, methode: str, params: dict[str, Any]) -> Any:
-        """Envoie une requête à l'extension et attend sa réponse."""
-        if self.ws is None:
-            raise ErreurPilote(
-                "Firefox n'est pas connecté : vérifier que Firefox est ouvert, que "
-                "l'extension « Goupil » est installée et que son badge "
-                "n'est pas sur PAUSE (clic sur l'icône pour basculer)."
-            )
-        ident = next(self.compteur)
-        attente = asyncio.get_running_loop().create_future()
-        self.attentes[ident] = attente
-        # On retire les paramètres absents : l'extension applique ses défauts
-        params = {k: v for k, v in params.items() if v is not None}
-        await self.ws.send_text(json.dumps({"id": ident, "method": methode, "params": params}))
-        try:
-            reponse = await asyncio.wait_for(attente, DELAI_ACTION)
-        except asyncio.TimeoutError:
-            raise ErreurPilote(f"Firefox n'a pas répondu en {DELAI_ACTION:.0f} s.")
-        finally:
-            self.attentes.pop(ident, None)
-        if "error" in reponse:
-            raise ErreurPilote(str(reponse["error"]))
-        return reponse.get("result")
+def dire(*morceaux: Any) -> None:
+    """Message pour l'humain. Toujours sur la sortie d'erreur : la sortie
+    standard est réservée aux protocoles (Firefox ou Claude)."""
+    print(*morceaux, file=sys.stderr, flush=True)
 
 
 class ErreurPilote(Exception):
     """Erreur renvoyée telle quelle à Claude (message lisible)."""
 
 
-extension = Extension()
+# ---------------------------------------------------------------------------
+#  Emplacements
+# ---------------------------------------------------------------------------
+def dossier_xdg(variable: str, defaut: str) -> Path:
+    valeur = os.environ.get(variable)
+    return Path(valeur) if valeur and os.path.isabs(valeur) else Path.home() / defaut
 
 
-def en_contenu(resultat: Any) -> list[TextContent | ImageContent]:
-    """Transforme la réponse de l'extension en contenu MCP.
+def dossier_installation() -> Path:
+    return dossier_xdg("XDG_DATA_HOME", ".local/share") / "goupil"
 
-    L'extension renvoie soit du texte, soit { text, image: {data, mimeType} }.
+
+def fichier_autorisation() -> Path:
+    return dossier_xdg("XDG_CONFIG_HOME", ".config") / "goupil" / "autorisation"
+
+
+def chemin_prise() -> Path:
+    """La prise privée entre l'hôte et Claude. $XDG_RUNTIME_DIR est un
+    dossier en mémoire, propre à ton compte, vidé à la déconnexion."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if base and os.path.isdir(base):
+        return Path(base) / "goupil" / "pont.sock"
+    return Path(f"/tmp/goupil-{os.getuid()}") / "pont.sock"
+
+
+def dossier_prive(dossier: Path) -> None:
+    """Crée le dossier en 700 et vérifie qu'il est bien à nous (et pas un
+    lien posé par quelqu'un d'autre, cas du repli dans /tmp)."""
+    dossier.mkdir(mode=0o700, parents=True, exist_ok=True)
+    infos = os.lstat(dossier)
+    if not stat.S_ISDIR(infos.st_mode) or infos.st_uid != os.getuid():
+        raise SystemExit(f"Goupil : {dossier} n'est pas un dossier à toi, refus par prudence.")
+    os.chmod(dossier, 0o700)
+
+
+def dossiers_hotes_firefox() -> list[Path]:
+    """Où Firefox cherche les hôtes natifs d'un utilisateur, sous Linux.
+
+    - ~/.mozilla/native-messaging-hosts : lu par Firefox classique, par le
+      Firefox Snap d'Ubuntu (via le portail, qui lit CE dossier, jamais
+      ~/snap) et par le Firefox Flatpak (via xdg-native-messaging-proxy).
+      Créé même si ~/.mozilla n'existe pas (cas du Snap).
+    - ~/.config/mozilla/native-messaging-hosts : lu en priorité à partir de
+      Firefox 164 (rangement XDG) ; sans effet avant.
     """
+    return [
+        Path.home() / ".mozilla" / "native-messaging-hosts",
+        dossier_xdg("XDG_CONFIG_HOME", ".config") / "mozilla" / "native-messaging-hosts",
+    ]
+
+
+# ---------------------------------------------------------------------------
+#  Autorisation : un secret créé par l'hôte quand tu cliques « Autoriser »
+#  dans Firefox. Sans lui, l'hôte demande ton accord avant de servir Claude.
+# ---------------------------------------------------------------------------
+def lire_autorisation() -> Optional[str]:
+    try:
+        valeur = fichier_autorisation().read_text().strip()
+        return valeur or None
+    except OSError:
+        return None
+
+
+def creer_autorisation() -> str:
+    chemin = fichier_autorisation()
+    dossier_prive(chemin.parent)
+    valeur = secrets.token_urlsafe(32)  # 256 bits d'aléa
+    provisoire = chemin.with_name("autorisation.tmp")
+    try:
+        os.unlink(provisoire)
+    except FileNotFoundError:
+        pass
+    # O_EXCL : jamais de fichier existant réutilisé ; 600 : lisible par toi seul
+    fd = os.open(provisoire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(valeur + "\n")
+    os.replace(provisoire, chemin)
+    return valeur
+
+
+def revoquer_autorisation() -> None:
+    try:
+        fichier_autorisation().unlink()
+    except FileNotFoundError:
+        pass
+
+
+# ---------------------------------------------------------------------------
+#  Les outils proposés à Claude : mêmes noms et paramètres que l'extension
+#  officielle « Claude in Chrome ». Chacun est exécuté par l'extension (code
+#  écrit dans background.js et content.js, jamais reçu de l'extérieur).
+# ---------------------------------------------------------------------------
+OUTILS = json.loads(r"""[
+ {
+  "name": "tabs_context",
+  "description": "Get context information about the current MCP tab group (a Firefox tab group named \"Claude\"). Returns all tab IDs inside the group if it exists. CRITICAL: You must get the context at least once before using other browser automation tools so you know what tabs exist. Each new conversation should create its own new tab (using tabs_create) rather than reusing existing tabs, unless the user explicitly asks to use an existing tab. The user can share one of their own tabs with you by dragging it into the \"Claude\" group.\n\ncreateIfEmpty: Creates a new \"Claude\" tab group (in a new window) with an empty tab if none exists. If the group already exists, this parameter has no effect.",
+  "inputSchema": {
+   "properties": {
+    "createIfEmpty": {
+     "type": "boolean"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "name": "tabs_create",
+  "description": "Creates a new empty tab in the MCP tab group. CRITICAL: You must get the context using tabs_context at least once before using other browser automation tools so you know what tabs exist. Tabs you create are yours to clean up: close each one with tabs_close as soon as you no longer need it, and close any that remain before finishing your task. Leave a tab open only if the user asked to see it or wants it kept open.",
+  "inputSchema": {
+   "properties": {},
+   "type": "object"
+  }
+ },
+ {
+  "name": "tabs_close",
+  "description": "Close a tab in the MCP tab group by its ID. Use to clean up tabs you're done with. Only tabs in the \"Claude\" group are closable; call tabs_context first to get valid IDs.",
+  "inputSchema": {
+   "properties": {
+    "tabId": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "navigate",
+  "description": "Navigate to a URL, or go forward/back in browser history, and wait for the page to load. If tabId is omitted for URL navigation, tabs_context{createIfEmpty:true} is done for you and the first tab of the group is navigated. tabId is required for url \"back\"/\"forward\".\n\nurl: The URL to navigate to. Can be provided with or without protocol (defaults to https://). Use \"forward\" to go forward in history or \"back\" to go back in history.\ntabId: Tab ID to navigate. Must be a tab in the \"Claude\" group.",
+  "inputSchema": {
+   "properties": {
+    "url": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "computer",
+  "description": "Use a mouse and keyboard to interact with a web page in Firefox, and take screenshots. If you don't have a valid tab ID, use tabs_context first.\n* Whenever you intend to click on an element like an icon, consult a screenshot to determine its coordinates first, or better, use a ref from read_page/find.\n* Coordinates are in the frame of the screenshot (its size is reported with every screenshot), never in the scaled image's own pixels.\n* Input events are synthesized in the page (Firefox has no debugger protocol for extensions): they work on most sites, but CSS :hover does not apply, popups opened by a click may be blocked, and <select> dropdowns do not open (use form_input instead).\n* Typing into a password field is always refused, and sites on the user's blocklist cannot be read or controlled: ask the user to do it.\n\naction: left_click, right_click, double_click, triple_click (click at coordinate or ref), type (type text into the focused element), screenshot, wait (duration seconds, max 10), scroll (at coordinate, scroll_direction, scroll_amount ticks, default 3), key (space-separated keys or chords like \"ctrl+a Enter\"), left_click_drag (from start_coordinate to coordinate), zoom (screenshot of region x0,y0,x1,y1 for closer inspection), scroll_to (scroll element ref into view), hover (move the pointer over coordinate or ref).\nmodifiers: Modifier keys for clicks: \"ctrl\", \"shift\", \"alt\", \"meta\", combinable with \"+\".\nrepeat: Number of times to repeat the key sequence (key action only, 1-100).\nscale: For screenshot/zoom only, factor in [0.1, 1] for the returned image size.\naction_summary: A few words saying what this action does on the page.",
+  "inputSchema": {
+   "properties": {
+    "action": {
+     "enum": [
+      "left_click",
+      "right_click",
+      "type",
+      "screenshot",
+      "wait",
+      "scroll",
+      "key",
+      "left_click_drag",
+      "double_click",
+      "triple_click",
+      "zoom",
+      "scroll_to",
+      "hover"
+     ],
+     "type": "string"
+    },
+    "tabId": {
+     "type": "integer"
+    },
+    "coordinate": {
+     "items": {
+      "type": "number"
+     },
+     "type": "array"
+    },
+    "start_coordinate": {
+     "items": {
+      "type": "number"
+     },
+     "type": "array"
+    },
+    "text": {
+     "type": "string"
+    },
+    "ref": {
+     "type": "string"
+    },
+    "modifiers": {
+     "type": "string"
+    },
+    "duration": {
+     "type": "number"
+    },
+    "repeat": {
+     "type": "integer"
+    },
+    "scroll_direction": {
+     "enum": [
+      "up",
+      "down",
+      "left",
+      "right"
+     ],
+     "type": "string"
+    },
+    "scroll_amount": {
+     "type": "integer"
+    },
+    "region": {
+     "items": {
+      "type": "number"
+     },
+     "type": "array"
+    },
+    "scale": {
+     "type": "number"
+    },
+    "action_summary": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "action",
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "read_page",
+  "description": "Get an accessibility-tree-like representation of the visible elements on the page, each interactive or named element tagged with a [ref_N] usable with computer, form_input and scroll_to. Output is limited to 50000 characters by default; if truncated, pass a larger max_chars or use depth/ref_id to focus.\n\nfilter: \"interactive\" for buttons/links/inputs only, \"all\" for everything (default).\ndepth: Maximum depth of the tree to traverse (default: 15).\nref_id: Reference ID of a parent element to read (returns that element and its children).\nmax_chars: Maximum characters for output (default: 50000).",
+  "inputSchema": {
+   "properties": {
+    "tabId": {
+     "type": "integer"
+    },
+    "filter": {
+     "enum": [
+      "interactive",
+      "all"
+     ],
+     "type": "string"
+    },
+    "depth": {
+     "type": "integer"
+    },
+    "ref_id": {
+     "type": "string"
+    },
+    "max_chars": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find",
+  "description": "Find elements on the page whose role, name, text, placeholder, value or link matches the query words (case-insensitive; e.g. \"search\", \"login button\", \"add to cart\"). Returns up to 20 matching elements with refs usable with other tools, best matches first.\n\nquery: Words describing the element to find.",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "query",
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "form_input",
+  "description": "Set values in form elements using an element reference ID from read_page or find. Works with text inputs, textareas, contenteditable areas, <select> (by option value or visible text), checkboxes and radio buttons (boolean). Password fields are always refused: ask the user to fill them in.\n\nvalue: The value to set. For checkboxes use boolean, for selects use option value or text, for other inputs use appropriate string/number.\naction_summary: A few words saying what this form fill does on the page.",
+  "inputSchema": {
+   "properties": {
+    "ref": {
+     "type": "string"
+    },
+    "value": {},
+    "tabId": {
+     "type": "integer"
+    },
+    "action_summary": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "ref",
+    "value",
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "get_page_text",
+  "description": "Extract raw text content from the page, prioritizing article/main content. Ideal for reading articles, listings, or other text-heavy pages. Returns plain text without HTML formatting.",
+  "inputSchema": {
+   "properties": {
+    "tabId": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "read_console_messages",
+  "description": "Read browser console messages (console.log, console.error, console.warn, uncaught errors…) of the current page of a tab. Messages are recorded from the page load on. Always provide a pattern to avoid getting too many irrelevant messages.\n\npattern: Regex pattern to filter console messages.\nonlyErrors: Only return error and exception messages.\nclear: Clear the messages after reading to avoid duplicates on subsequent calls.\nlimit: Maximum number of messages to return (default 100).",
+  "inputSchema": {
+   "properties": {
+    "tabId": {
+     "type": "integer"
+    },
+    "pattern": {
+     "type": "string"
+    },
+    "onlyErrors": {
+     "type": "boolean"
+    },
+    "clear": {
+     "type": "boolean"
+    },
+    "limit": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "read_network_requests",
+  "description": "Read HTTP network requests (XHR, fetch, documents, images…) made by a tab of the \"Claude\" group: method, status, type, URL. Requests are cleared automatically when the tab navigates to a different domain.\n\nurlPattern: Only return requests whose URL contains this string.\nclear: Clear the requests after reading.\nlimit: Maximum number of requests to return (default 100).",
+  "inputSchema": {
+   "properties": {
+    "tabId": {
+     "type": "integer"
+    },
+    "urlPattern": {
+     "type": "string"
+    },
+    "clear": {
+     "type": "boolean"
+    },
+    "limit": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "resize_window",
+  "description": "Resize the Firefox window containing the tab to the given dimensions in pixels. Useful for testing responsive designs or getting smaller, more readable screenshots.",
+  "inputSchema": {
+   "properties": {
+    "width": {
+     "type": "integer"
+    },
+    "height": {
+     "type": "integer"
+    },
+    "tabId": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "width",
+    "height",
+    "tabId"
+   ],
+   "type": "object"
+  }
+ }
+]""")
+NOMS_OUTILS = {outil["name"] for outil in OUTILS}
+
+
+# =============================================================================
+#  Rôle « hôte » : lancé par Firefox
+#
+#  Messages avec l'extension (format imposé par Firefox) : 4 octets de
+#  longueur, dans l'ordre de la machine, puis du JSON en UTF-8.
+# =============================================================================
+class Hote:
+    def __init__(self) -> None:
+        self.compteur = itertools.count(1)
+        self.attentes: dict[int, asyncio.Future] = {}
+        self.demande: Optional[asyncio.Future] = None   # accord en attente
+
+    def vers_extension(self, message: dict) -> None:
+        donnees = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
+        sys.stdout.buffer.write(struct.pack("=I", len(donnees)) + donnees)
+        sys.stdout.buffer.flush()
+
+    async def ecouter_extension(self, lecteur: asyncio.StreamReader) -> None:
+        """Lit les messages de l'extension jusqu'à ce que Firefox ferme le tuyau."""
+        while True:
+            try:
+                taille = struct.unpack("=I", await lecteur.readexactly(4))[0]
+                message = json.loads(await lecteur.readexactly(taille))
+            except (asyncio.IncompleteReadError, ConnectionError):
+                return  # Firefox fermé, ou extension arrêtée / en pause
+            except ValueError:
+                continue
+            if not isinstance(message, dict):
+                continue
+            if message.get("type") == "accord":
+                if self.demande and not self.demande.done():
+                    self.demande.set_result(message.get("accepte") is True)
+            elif message.get("type") == "revoquer":
+                revoquer_autorisation()
+            elif isinstance(message.get("id"), int):
+                attente = self.attentes.pop(message["id"], None)
+                if attente and not attente.done():
+                    attente.set_result(message)
+
+    async def appeler(self, methode: str, params: dict) -> dict:
+        """Envoie une action à l'extension et attend sa réponse."""
+        ident = next(self.compteur)
+        attente = asyncio.get_running_loop().create_future()
+        self.attentes[ident] = attente
+        self.vers_extension({"id": ident, "method": methode, "params": params})
+        try:
+            return await asyncio.wait_for(attente, DELAI_ACTION)
+        except asyncio.TimeoutError:
+            return {"error": f"Firefox n'a pas répondu en {DELAI_ACTION:.0f} s."}
+        finally:
+            self.attentes.pop(ident, None)
+
+    async def demander_accord(self) -> bool:
+        """Demande à l'extension d'afficher « Autoriser / Refuser ». Plusieurs
+        demandes simultanées partagent la même fenêtre."""
+        if self.demande is None or self.demande.done():
+            self.demande = asyncio.get_running_loop().create_future()
+            self.vers_extension({"type": "accord"})
+        try:
+            return await asyncio.wait_for(asyncio.shield(self.demande), DELAI_AUTORISATION)
+        except asyncio.TimeoutError:
+            return False
+
+    async def servir_claude(self, lecteur: asyncio.StreamReader, ecrivain: asyncio.StreamWriter) -> None:
+        """Une connexion venue de « goupil.py mcp » (ou d'« installer »)."""
+        verrou = asyncio.Lock()
+
+        async def repondre(message: dict) -> None:
+            async with verrou:
+                ecrivain.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+                await ecrivain.drain()
+
+        try:
+            # 1. Présentation : Claude montre son autorisation, ou on demande ton accord
+            bonjour = json.loads(await asyncio.wait_for(lecteur.readline(), 10))
+            attendue = lire_autorisation()
+            montree = bonjour.get("autorisation") if isinstance(bonjour, dict) else None
+            if attendue and isinstance(montree, str) and hmac.compare_digest(attendue, montree):
+                accepte = True
+            else:
+                accepte = await self.demander_accord()
+                if accepte and not lire_autorisation():
+                    creer_autorisation()
+            if not accepte:
+                await repondre({"ok": False, "erreur":
+                                "Accès refusé : la connexion n'a pas été autorisée dans Firefox."})
+                return
+            await repondre({"ok": True, "version": VERSION})
+
+            # 2. Les demandes de Claude, traitées en parallèle
+            async def traiter(demande: dict) -> None:
+                methode = demande.get("method")
+                if methode not in NOMS_OUTILS:   # rien d'autre ne passe
+                    reponse = {"error": f"Outil inconnu : {methode}"}
+                else:
+                    params = demande.get("params")
+                    reponse = await self.appeler(methode, params if isinstance(params, dict) else {})
+                reponse["id"] = demande.get("id")
+                await repondre(reponse)
+
+            taches = set()
+            while True:
+                ligne = await lecteur.readline()
+                if not ligne:
+                    break
+                try:
+                    demande = json.loads(ligne)
+                except ValueError:
+                    continue
+                if isinstance(demande, dict):
+                    tache = asyncio.ensure_future(traiter(demande))
+                    taches.add(tache)
+                    tache.add_done_callback(taches.discard)
+            if taches:
+                await asyncio.gather(*taches, return_exceptions=True)
+        except (asyncio.TimeoutError, ValueError, ConnectionError, AttributeError):
+            pass
+        finally:
+            ecrivain.close()
+
+
+def prise_occupee(chemin: Path) -> bool:
+    """Un autre hôte (un autre Firefox, un autre profil) répond-il déjà ?"""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(2)
+        try:
+            s.connect(str(chemin))
+            return True
+        except OSError:
+            return False
+
+
+async def role_hote() -> None:
+    hote = Hote()
+    boucle = asyncio.get_running_loop()
+    lecteur = asyncio.StreamReader(limit=2**26)
+    await boucle.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(lecteur), sys.stdin.buffer)
+
+    prise = chemin_prise()
+    dossier_prive(prise.parent)
+    if prise_occupee(prise):
+        # Un autre Firefox tient déjà la prise : on le dit à l'extension et on
+        # reste muet jusqu'à la fermeture
+        hote.vers_extension({"type": "bonjour", "version": VERSION, "occupe": True})
+        await hote.ecouter_extension(lecteur)
+        return
+    try:
+        prise.unlink()   # reste d'un Firefox arrêté brutalement
+    except FileNotFoundError:
+        pass
+    serveur = await asyncio.start_unix_server(hote.servir_claude, path=str(prise), limit=2**26)
+    os.chmod(prise, 0o600)
+    inode = os.stat(prise).st_ino
+    hote.vers_extension({"type": "bonjour", "version": VERSION, "occupe": False})
+    try:
+        await hote.ecouter_extension(lecteur)
+    finally:
+        serveur.close()
+        try:
+            if os.stat(prise).st_ino == inode:   # on n'efface que NOTRE prise
+                prise.unlink()
+        except FileNotFoundError:
+            pass
+
+
+# =============================================================================
+#  Rôle « mcp » : lancé par Claude Code (MCP sur l'entrée/sortie standard,
+#  un message JSON-RPC par ligne)
+# =============================================================================
+def joindre_hote(delai: float) -> tuple[socket.socket, Any]:
+    """Ouvre la prise et se présente. Renvoie (prise, fichier) prêts à servir."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(delai)
+    try:
+        s.connect(str(chemin_prise()))
+    except OSError:
+        s.close()
+        raise ErreurPilote(
+            "Firefox n'est pas joignable : est-il ouvert ? L'extension Goupil est-elle "
+            "installée et pas en pause (badge II) ? Diagnostic : "
+            f"python3 {dossier_installation() / 'goupil.py'} etat"
+        )
+    fichier = s.makefile("rwb")
+    fichier.write(json.dumps({"type": "bonjour", "autorisation": lire_autorisation()}).encode() + b"\n")
+    fichier.flush()
+    try:
+        accueil = json.loads(fichier.readline() or b"{}")
+    except (OSError, ValueError):
+        accueil = {}
+    if not accueil.get("ok"):
+        s.close()
+        raise ErreurPilote(accueil.get("erreur") or "Firefox n'a pas répondu.")
+    return s, fichier
+
+
+def demander_a_firefox(methode: str, params: dict) -> Any:
+    s, fichier = joindre_hote(DELAI_ACTION + DELAI_AUTORISATION + 5)
+    try:
+        fichier.write(json.dumps({"id": 1, "method": methode, "params": params}).encode() + b"\n")
+        fichier.flush()
+        ligne = fichier.readline()
+    except OSError as e:
+        raise ErreurPilote(f"Liaison avec Firefox coupée : {e}")
+    finally:
+        s.close()
+    if not ligne:
+        raise ErreurPilote("Firefox s'est fermé pendant l'action.")
+    reponse = json.loads(ligne)
+    if "error" in reponse:
+        raise ErreurPilote(str(reponse["error"]))
+    return reponse.get("result")
+
+
+def en_contenu(resultat: Any) -> list[dict]:
+    """L'extension renvoie du texte, ou { text, image: {data, mimeType} }."""
     if isinstance(resultat, dict) and "image" in resultat:
-        contenu: list[TextContent | ImageContent] = []
+        contenu = []
         if resultat.get("text"):
-            contenu.append(TextContent(type="text", text=resultat["text"]))
+            contenu.append({"type": "text", "text": str(resultat["text"])})
         image = resultat["image"]
-        contenu.append(ImageContent(type="image", data=image["data"], mimeType=image["mimeType"]))
+        contenu.append({"type": "image", "data": image["data"], "mimeType": image["mimeType"]})
         return contenu
     if not isinstance(resultat, str):
         resultat = json.dumps(resultat, ensure_ascii=False, indent=1)
-    return [TextContent(type="text", text=resultat)]
+    return [{"type": "text", "text": resultat}]
 
 
-def reglages_http(port: int) -> dict[str, Any]:
-    """Réglages du transport HTTP de MCP (identiques en 1.x et 2.x)."""
-    return dict(
-        stateless_http=True,   # pas de session : survit aux redémarrages du pont
-        json_response=True,    # réponses JSON simples (pas de flux SSE)
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=[f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"],
-            # Aucune page web n'est autorisée à appeler /mcp : Claude Code
-            # n'envoie pas d'en-tête Origin, un navigateur si.
-            allowed_origins=[],
-        ),
-    )
+def role_mcp() -> None:
+    verrou = threading.Lock()
 
+    def repondre(message: dict) -> None:
+        with verrou:
+            sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
 
-def creer_serveur(port: int):
-    """Déclare les outils MCP (mêmes noms et paramètres que Claude in Chrome)."""
-    instructions = (
-        "Pilote le Firefox de l'utilisateur (ses sessions sont connectées). "
-        "Commencer par tabs_context, travailler dans ses propres onglets "
-        "(tabs_create) et les fermer en fin de tâche. Préférer read_page/find/"
-        "get_page_text aux captures d'écran pour lire une page."
-    )
-    if MCP_2:
-        mcp = ServeurMCP("firefox", instructions=instructions)
-    else:
-        mcp = ServeurMCP("firefox", instructions=instructions, host="127.0.0.1", port=port,
-                         **reglages_http(port))
-
-    async def outil(methode: str, **params: Any) -> list[TextContent | ImageContent]:
+    def outil(ident: Any, params: dict) -> None:
+        nom = params.get("name")
+        arguments = params.get("arguments") or {}
         try:
-            return en_contenu(await extension.appeler(methode, params))
+            if nom not in NOMS_OUTILS:
+                raise ErreurPilote(f"Outil inconnu : {nom}")
+            # Paramètres absents ou nuls retirés : l'extension applique ses défauts
+            arguments = {k: v for k, v in arguments.items() if v is not None}
+            reponse = {"content": en_contenu(demander_a_firefox(nom, arguments)), "isError": False}
         except ErreurPilote as e:
-            # Renvoyée à Claude comme résultat en erreur, message compris
-            raise ToolError(str(e)) from None
+            reponse = {"content": [{"type": "text", "text": str(e)}], "isError": True}
+        except Exception as e:  # filet de sécurité : Claude reçoit toujours une réponse
+            reponse = {"content": [{"type": "text", "text": f"Erreur interne de Goupil : {e}"}], "isError": True}
+        reponse["resultType"] = "complete"
+        repondre({"jsonrpc": "2.0", "id": ident, "result": reponse})
 
-    @mcp.tool()
-    async def tabs_context(createIfEmpty: Optional[bool] = None):
-        """Get context information about the current MCP tab group (a Firefox tab group named "Claude"). Returns all tab IDs inside the group if it exists. CRITICAL: You must get the context at least once before using other browser automation tools so you know what tabs exist. Each new conversation should create its own new tab (using tabs_create) rather than reusing existing tabs, unless the user explicitly asks to use an existing tab. The user can share one of their own tabs with you by dragging it into the "Claude" group.
+    def succes(ident: Any, contenu: dict) -> None:
+        # « resultType » est exigé par la génération moderne, ignoré par l'ancienne
+        repondre({"jsonrpc": "2.0", "id": ident, "result": {"resultType": "complete", **contenu}})
 
-        createIfEmpty: Creates a new "Claude" tab group (in a new window) with an empty tab if none exists. If the group already exists, this parameter has no effect."""
-        return await outil("tabs_context", createIfEmpty=createIfEmpty)
+    def erreur(ident: Any, code: int, texte: str, donnees: Any = None) -> None:
+        corps: dict = {"code": code, "message": texte}
+        if donnees is not None:
+            corps["data"] = donnees
+        repondre({"jsonrpc": "2.0", "id": ident, "error": corps})
 
-    @mcp.tool()
-    async def tabs_create():
-        """Creates a new empty tab in the MCP tab group. CRITICAL: You must get the context using tabs_context at least once before using other browser automation tools so you know what tabs exist. Tabs you create are yours to clean up: close each one with tabs_close as soon as you no longer need it, and close any that remain before finishing your task. Leave a tab open only if the user asked to see it or wants it kept open."""
-        return await outil("tabs_create")
+    fils: list[threading.Thread] = []
+    for ligne in sys.stdin:
+        if not ligne.strip():
+            continue
+        try:
+            message = json.loads(ligne)
+        except ValueError:
+            erreur(None, -32700, "JSON illisible")
+            continue
+        if not isinstance(message, dict) or "id" not in message:
+            continue  # notification (initialized, cancelled…) : rien à répondre
+        ident, methode = message["id"], message.get("method")
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
 
-    @mcp.tool()
-    async def tabs_close(tabId: int):
-        """Close a tab in the MCP tab group by its ID. Use to clean up tabs you're done with. Only tabs in the "Claude" group are closable; call tabs_context first to get valid IDs."""
-        return await outil("tabs_close", tabId=tabId)
+        # Génération moderne : la version est dans _meta, on la vérifie à chaque requête
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        version = meta.get(CLE_VERSION)
+        if version is not None and version not in VERSIONS_MODERNES:
+            erreur(ident, -32022, "Unsupported protocol version",
+                   {"supported": VERSIONS_MODERNES + VERSIONS_ANCIENNES[:1], "requested": version})
+            continue
 
-    @mcp.tool()
-    async def navigate(url: str, tabId: Optional[int] = None):
-        """Navigate to a URL, or go forward/back in browser history, and wait for the page to load. If tabId is omitted for URL navigation, tabs_context{createIfEmpty:true} is done for you and the first tab of the group is navigated. tabId is required for url "back"/"forward".
-
-        url: The URL to navigate to. Can be provided with or without protocol (defaults to https://). Use "forward" to go forward in history or "back" to go back in history.
-        tabId: Tab ID to navigate. Must be a tab in the "Claude" group."""
-        return await outil("navigate", url=url, tabId=tabId)
-
-    @mcp.tool()
-    async def computer(
-        action: Literal[
-            "left_click", "right_click", "type", "screenshot", "wait", "scroll", "key",
-            "left_click_drag", "double_click", "triple_click", "zoom", "scroll_to", "hover",
-        ],
-        tabId: int,
-        coordinate: Optional[list[float]] = None,
-        start_coordinate: Optional[list[float]] = None,
-        text: Optional[str] = None,
-        ref: Optional[str] = None,
-        modifiers: Optional[str] = None,
-        duration: Optional[float] = None,
-        repeat: Optional[int] = None,
-        scroll_direction: Optional[Literal["up", "down", "left", "right"]] = None,
-        scroll_amount: Optional[int] = None,
-        region: Optional[list[float]] = None,
-        scale: Optional[float] = None,
-        action_summary: Optional[str] = None,
-    ):
-        """Use a mouse and keyboard to interact with a web page in Firefox, and take screenshots. If you don't have a valid tab ID, use tabs_context first.
-        * Whenever you intend to click on an element like an icon, consult a screenshot to determine its coordinates first, or better, use a ref from read_page/find.
-        * Coordinates are in the frame of the screenshot (its size is reported with every screenshot), never in the scaled image's own pixels.
-        * Input events are synthesized in the page (Firefox has no debugger protocol for extensions): they work on most sites, but CSS :hover does not apply, popups opened by a click may be blocked, and <select> dropdowns do not open (use form_input instead).
-        * Typing into a password field is always refused, and sites on the user's blocklist cannot be read or controlled: ask the user to do it.
-
-        action: left_click, right_click, double_click, triple_click (click at coordinate or ref), type (type text into the focused element), screenshot, wait (duration seconds, max 10), scroll (at coordinate, scroll_direction, scroll_amount ticks, default 3), key (space-separated keys or chords like "ctrl+a Enter"), left_click_drag (from start_coordinate to coordinate), zoom (screenshot of region x0,y0,x1,y1 for closer inspection), scroll_to (scroll element ref into view), hover (move the pointer over coordinate or ref).
-        modifiers: Modifier keys for clicks: "ctrl", "shift", "alt", "meta", combinable with "+".
-        repeat: Number of times to repeat the key sequence (key action only, 1-100).
-        scale: For screenshot/zoom only, factor in [0.1, 1] for the returned image size.
-        action_summary: A few words saying what this action does on the page."""
-        return await outil(
-            "computer", action=action, tabId=tabId, coordinate=coordinate,
-            start_coordinate=start_coordinate, text=text, ref=ref, modifiers=modifiers,
-            duration=duration, repeat=repeat, scroll_direction=scroll_direction,
-            scroll_amount=scroll_amount, region=region, scale=scale,
-        )
-
-    @mcp.tool()
-    async def read_page(
-        tabId: int,
-        filter: Optional[Literal["interactive", "all"]] = None,
-        depth: Optional[int] = None,
-        ref_id: Optional[str] = None,
-        max_chars: Optional[int] = None,
-    ):
-        """Get an accessibility-tree-like representation of the visible elements on the page, each interactive or named element tagged with a [ref_N] usable with computer, form_input and scroll_to. Output is limited to 50000 characters by default; if truncated, pass a larger max_chars or use depth/ref_id to focus.
-
-        filter: "interactive" for buttons/links/inputs only, "all" for everything (default).
-        depth: Maximum depth of the tree to traverse (default: 15).
-        ref_id: Reference ID of a parent element to read (returns that element and its children).
-        max_chars: Maximum characters for output (default: 50000)."""
-        return await outil("read_page", tabId=tabId, filter=filter, depth=depth, ref_id=ref_id, max_chars=max_chars)
-
-    @mcp.tool()
-    async def find(query: str, tabId: int):
-        """Find elements on the page whose role, name, text, placeholder, value or link matches the query words (case-insensitive; e.g. "search", "login button", "add to cart"). Returns up to 20 matching elements with refs usable with other tools, best matches first.
-
-        query: Words describing the element to find."""
-        return await outil("find", query=query, tabId=tabId)
-
-    @mcp.tool()
-    async def form_input(ref: str, value: Any, tabId: int, action_summary: Optional[str] = None):
-        """Set values in form elements using an element reference ID from read_page or find. Works with text inputs, textareas, contenteditable areas, <select> (by option value or visible text), checkboxes and radio buttons (boolean). Password fields are always refused: ask the user to fill them in.
-
-        value: The value to set. For checkboxes use boolean, for selects use option value or text, for other inputs use appropriate string/number.
-        action_summary: A few words saying what this form fill does on the page."""
-        return await outil("form_input", ref=ref, value=value, tabId=tabId)
-
-    @mcp.tool()
-    async def get_page_text(tabId: int):
-        """Extract raw text content from the page, prioritizing article/main content. Ideal for reading articles, listings, or other text-heavy pages. Returns plain text without HTML formatting."""
-        return await outil("get_page_text", tabId=tabId)
-
-    @mcp.tool()
-    async def read_console_messages(
-        tabId: int,
-        pattern: Optional[str] = None,
-        onlyErrors: Optional[bool] = None,
-        clear: Optional[bool] = None,
-        limit: Optional[int] = None,
-    ):
-        """Read browser console messages (console.log, console.error, console.warn, uncaught errors…) of the current page of a tab. Messages are recorded from the page load on. Always provide a pattern to avoid getting too many irrelevant messages.
-
-        pattern: Regex pattern to filter console messages.
-        onlyErrors: Only return error and exception messages.
-        clear: Clear the messages after reading to avoid duplicates on subsequent calls.
-        limit: Maximum number of messages to return (default 100)."""
-        return await outil("read_console_messages", tabId=tabId, pattern=pattern, onlyErrors=onlyErrors, clear=clear, limit=limit)
-
-    @mcp.tool()
-    async def read_network_requests(
-        tabId: int,
-        urlPattern: Optional[str] = None,
-        clear: Optional[bool] = None,
-        limit: Optional[int] = None,
-    ):
-        """Read HTTP network requests (XHR, fetch, documents, images…) made by a tab of the "Claude" group: method, status, type, URL. Requests are cleared automatically when the tab navigates to a different domain.
-
-        urlPattern: Only return requests whose URL contains this string.
-        clear: Clear the requests after reading.
-        limit: Maximum number of requests to return (default 100)."""
-        return await outil("read_network_requests", tabId=tabId, urlPattern=urlPattern, clear=clear, limit=limit)
-
-    @mcp.tool()
-    async def resize_window(width: int, height: int, tabId: int):
-        """Resize the Firefox window containing the tab to the given dimensions in pixels. Useful for testing responsive designs or getting smaller, more readable screenshots."""
-        return await outil("resize_window", width=width, height=height, tabId=tabId)
-
-    return mcp
-
-
-def jeton_valide(entete: str) -> bool:
-    """Vérifie « Bearer <jeton> » en temps constant."""
-    attendu = "Bearer " + secret("jeton")
-    return hmac.compare_digest(attendu.encode(), entete.encode())
-
-
-class Aiguilleur:
-    """Application ASGI d'entrée : répartit les trois adresses du pont.
-
-      /ws   → l'extension (défi-réponse, voir Extension.accueillir)
-      /etat → point de contrôle
-      /mcp  → le serveur MCP, SEULEMENT avec le bon jeton
-
-    Écrit en ASGI « brut » pour ne pas gêner les réponses en flux de MCP et
-    ne dépendre d'aucun détail interne du SDK MCP. Refus en 403 (et non
-    401) : un 401 pousserait Claude Code à tenter une connexion OAuth, qui
-    n'existe pas ici.
-    """
-
-    def __init__(self, application_mcp) -> None:
-        self.mcp = application_mcp
-
-    async def __call__(self, scope, receive, send) -> None:
-        chemin = scope.get("path", "")
-        entetes = dict(scope.get("headers") or [])
-        autorisation = entetes.get(b"authorization", b"").decode("latin-1")
-
-        if scope["type"] == "websocket":
-            if chemin == "/ws":
-                await extension.accueillir(WebSocket(scope, receive, send))
-            else:
-                await WebSocket(scope, receive, send).close(code=1008)
-            return
-
-        if scope["type"] == "http" and chemin == "/etat":
-            # Sans jeton : juste « le pont tourne » ; avec : l'état complet
-            donnees: dict[str, Any] = {"ok": True}
-            if jeton_valide(autorisation):
-                donnees.update(pont=VERSION, extension=extension.ws is not None,
-                               version_extension=extension.version)
-            await JSONResponse(donnees)(scope, receive, send)
-            return
-
-        if scope["type"] == "http" and not jeton_valide(autorisation):
-            journal.warning("Requête %s refusée : jeton absent ou faux", chemin)
-            refus = JSONResponse(
-                {"error": "Goupil: missing or wrong token (see ~/.config/goupil/jeton)"},
-                status_code=403,
-            )
-            await refus(scope, receive, send)
-            return
-
-        # /mcp avec jeton, et évènements de cycle de vie (« lifespan »)
-        await self.mcp(scope, receive, send)
-
-
-async def principal(port: int) -> None:
-    mcp = creer_serveur(port)
-    # Crée les deux secrets dès le démarrage (premier lancement)
-    secret("jeton")
-    secret("cle")
-
-    application_mcp = mcp.streamable_http_app(**reglages_http(port)) if MCP_2 else mcp.streamable_http_app()
-
-    configuration = uvicorn.Config(
-        Aiguilleur(application_mcp),
-        host="127.0.0.1",
-        port=port,
-        log_level="warning",
-        ws_ping_interval=20,   # garde la connexion avec Firefox éveillée
-        ws_ping_timeout=20,
-        ws_max_size=64 * 1024 * 1024,  # captures d'écran en base64
-    )
-    await uvicorn.Server(configuration).serve()
-
-
-def commande_etat(port: int) -> int:
-    requete = urllib.request.Request(
-        f"http://127.0.0.1:{port}/etat",
-        headers={"Authorization": "Bearer " + secret("jeton")},
-    )
-    try:
-        with urllib.request.urlopen(requete, timeout=5) as reponse:
-            donnees = json.loads(reponse.read())
-    except OSError as e:
-        print(f"❌ Pont injoignable sur le port {port} : {e}")
-        return 1
-    if "extension" not in donnees:
-        print("⚠️  Le pont tourne mais refuse le jeton (renouvelé sans redémarrage ?)")
-        return 1
-    print(f"✅ Pont {donnees['pont']} en marche sur 127.0.0.1:{port}")
-    if donnees["extension"]:
-        print(f"✅ Extension authentifiée et connectée (version {donnees['version_extension']})")
-        return 0
-    print("❌ Extension non connectée : Firefox ouvert ? badge en pause ? appairage fait ?"
-          " (« goupil appairer »)")
-    return 1
-
-
-def main() -> None:
-    arguments = argparse.ArgumentParser(
-        prog="goupil",
-        description="Goupil : pont MCP entre Claude Code et Firefox",
-    )
-    arguments.add_argument("--port", type=int, default=PORT_PAR_DEFAUT)
-    arguments.add_argument("--verbeux", action="store_true")
-    commandes = arguments.add_subparsers(dest="commande")
-    commandes.add_parser("servir", help="lance le pont (commande par défaut)")
-    commandes.add_parser("appairer", help="affiche la clé à coller dans les options de l'extension")
-    commandes.add_parser("jeton", help="affiche le jeton à donner à Claude Code")
-    commandes.add_parser("etat", help="le pont tourne-t-il ? l'extension est-elle connectée ?")
-    renouveler = commandes.add_parser("renouveler", help="remplace un secret (en cas de fuite)")
-    renouveler.add_argument("quoi", choices=["jeton", "cle"])
-    options = arguments.parse_args()
-
-    if options.commande == "appairer":
-        print("Clé d'appairage de l'extension (à coller UNE fois dans les options de Goupil,")
-        print("onglet « Paramètres », puis « Appairer ») :\n")
-        print("    " + secret("cle") + "\n")
-        print("Ne la partage avec personne : elle donne le contrôle de ton Firefox.")
-        return
-    if options.commande == "jeton":
-        print(secret("jeton"))
-        return
-    if options.commande == "etat":
-        sys.exit(commande_etat(options.port))
-    if options.commande == "renouveler":
-        secret(options.quoi, renouveler=True)
-        if options.quoi == "jeton":
-            print("Nouveau jeton créé. Mets à jour Claude Code (voir README), puis relance tes sessions.")
+        if methode == "server/discover":
+            succes(ident, {
+                "supportedVersions": VERSIONS_MODERNES + VERSIONS_ANCIENNES[:1],
+                "capabilities": {"tools": {}},
+                "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "goupil", "version": VERSION}},
+                "instructions": INSTRUCTIONS,
+                **CACHE_OUTILS,
+            })
+        elif methode == "initialize":   # génération ancienne
+            demandee = params.get("protocolVersion")
+            succes(ident, {
+                "protocolVersion": demandee if demandee in VERSIONS_ANCIENNES else VERSIONS_ANCIENNES[0],
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "goupil", "version": VERSION},
+                "instructions": INSTRUCTIONS,
+            })
+        elif methode == "ping":
+            succes(ident, {})
+        elif methode == "tools/list":
+            succes(ident, {"tools": OUTILS, **CACHE_OUTILS})
+        elif methode == "tools/call":
+            if params.get("name") not in NOMS_OUTILS:
+                erreur(ident, -32602, f"Outil inconnu : {params.get('name')}")
+                continue
+            # Chaque action dans son fil : Claude peut en lancer plusieurs à la fois
+            fil = threading.Thread(target=outil, args=(ident, params), daemon=True)
+            fil.start()
+            fils = [f for f in fils if f.is_alive()] + [fil]   # on oublie les actions finies
         else:
-            print("Nouvelle clé créée : l'extension est désappairée. Recommence « goupil appairer ».")
+            erreur(ident, -32601, f"Méthode inconnue : {methode}")
+
+    # Claude a fermé la liaison : on termine proprement les actions en cours
+    for fil in fils:
+        fil.join(DELAI_ACTION + DELAI_AUTORISATION)
+
+
+# =============================================================================
+#  « installer », « etat », « desinstaller »
+# =============================================================================
+def trouver_claude() -> Optional[str]:
+    """La commande « claude » de Claude Code, même hors du PATH."""
+    candidats = [shutil.which("claude"),
+                 str(Path.home() / ".local" / "bin" / "claude"),
+                 str(Path.home() / ".claude" / "local" / "claude")]
+    for c in candidats:
+        if c and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def interpreteur() -> str:
+    """Le Python du système, en chemin absolu, de préférence à celui qui
+    installe : le pont copié dans ~/.local/share/goupil/ ne dépend alors
+    pas d'un environnement pipx ou uv qui pourrait disparaître."""
+    return shutil.which("python3") or sys.executable
+
+
+def commande_mcp() -> list[str]:
+    return [interpreteur(), str(dossier_installation() / "goupil.py"), "mcp"]
+
+
+def ecrire_fichier(chemin: Path, contenu: str, mode: int) -> None:
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = chemin.with_name(chemin.name + ".tmp")
+    provisoire.write_text(contenu)
+    os.chmod(provisoire, mode)
+    os.replace(provisoire, chemin)
+
+
+def installer(sans_claude: bool) -> int:
+    if not sys.platform.startswith("linux"):
+        dire("❌ Goupil ne s'installe pour l'instant que sous Linux (Windows et macOS : bientôt).")
+        return 1
+    dossier = dossier_installation()
+    script = dossier / "goupil.py"
+    lanceur = dossier / "goupil-hote"
+
+    # 1. Le pont, copié à demeure (s'il n'est pas déjà lancé depuis là)
+    source = Path(__file__).resolve()
+    if source != script.resolve():
+        dossier.mkdir(parents=True, exist_ok=True)
+        ecrire_fichier(script, source.read_text(), 0o755)
+    # Lanceur pour Firefox, Python en chemin absolu (Firefox lancé depuis le
+    # menu n'a pas forcément le même PATH qu'un terminal)
+    ecrire_fichier(lanceur, f'#!/bin/sh\nexec "{interpreteur()}" "{script}" hote "$@"\n', 0o755)
+    dire(f"✅ Pont installé : {script}")
+
+    # 2. Déclaration à Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme »
+    manifeste = json.dumps({
+        "name": NOM_HOTE,
+        "description": "Goupil : pont entre Claude et Firefox",
+        "path": str(lanceur),
+        "type": "stdio",
+        "allowed_extensions": [ID_EXTENSION],
+    }, indent=2) + "\n"
+    for d in dossiers_hotes_firefox():
+        ecrire_fichier(d / f"{NOM_HOTE}.json", manifeste, 0o644)
+        dire(f"✅ Déclaré à Firefox : {d / (NOM_HOTE + '.json')}")
+
+    # 3. Enregistrement dans Claude Code
+    claude = None if sans_claude else trouver_claude()
+    if claude:
+        # On retire d'abord l'ancienne entrée (Goupil 0.2 passait par HTTP)
+        subprocess.run([claude, "mcp", "remove", "--scope", "user", NOM_MCP],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        resultat = subprocess.run([claude, "mcp", "add", "--scope", "user", NOM_MCP, "--", *commande_mcp()],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if resultat.returncode == 0:
+            dire(f"✅ Enregistré dans Claude Code (serveur « {NOM_MCP} »)")
+        else:
+            dire(f"⚠️  Claude Code a refusé l'enregistrement : {resultat.stderr.strip()}")
+            claude = None
+    if not claude:
+        dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
+        dire("   claude mcp add --scope user " + NOM_MCP + " -- " + " ".join(commande_mcp()))
+
+    # 4. Ton accord, dans Firefox
+    if lire_autorisation() and etat_hote(silencieux=True) == "ok":
+        dire("✅ Déjà autorisé dans Firefox.")
+    else:
+        dire("⏳ Dans Firefox, clique « Autoriser » dans la fenêtre Goupil qui va s'ouvrir")
+        dire("   (Firefox doit être ouvert ; si rien ne s'ouvre, redémarre Firefox).")
+        if not attendre_accord():
+            return 1
+        dire("✅ Autorisé.")
+    dire("🦊 Terminé. Relance Claude Code (ou tape /mcp) : les outils Firefox apparaissent.")
+    return 0
+
+
+def attendre_accord() -> bool:
+    limite = time.monotonic() + DELAI_ATTENTE_HOTE
+    while not chemin_prise().exists():
+        if time.monotonic() > limite:
+            dire("❌ Firefox ne s'est pas manifesté. Ouvre Firefox (ou redémarre-le), puis relance")
+            dire(f"   python3 {dossier_installation() / 'goupil.py'} installer")
+            return False
+        time.sleep(1)
+    try:
+        s, _ = joindre_hote(DELAI_AUTORISATION + 10)
+        s.close()
+        return True
+    except ErreurPilote as e:
+        dire(f"❌ {e}")
+        return False
+
+
+def etat_hote(silencieux: bool = False) -> str:
+    """« ok », « absent » (Firefox pas joignable) ou « refuse »."""
+    if not chemin_prise().exists():
+        return "absent"
+    if not lire_autorisation():
+        return "refuse"   # pas d'autorisation : on ne déclenche pas de fenêtre ici
+    try:
+        s, _ = joindre_hote(5)
+        s.close()
+        return "ok"
+    except ErreurPilote:
+        return "refuse"
+
+
+def etat() -> int:
+    script = dossier_installation() / "goupil.py"
+    print(f"Goupil {VERSION}")
+    print(("✅" if script.exists() else "❌") + f" Pont installé : {script}")
+    declares = [d / f"{NOM_HOTE}.json" for d in dossiers_hotes_firefox()]
+    for m in declares:
+        print(("✅" if m.exists() else "❌") + f" Déclaré à Firefox : {m}")
+    claude = trouver_claude()
+    if claude:
+        r = subprocess.run([claude, "mcp", "get", NOM_MCP], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True)
+        print(("✅" if r.returncode == 0 else "❌") + f" Enregistré dans Claude Code (« {NOM_MCP} »)")
+    else:
+        print("ℹ️  Claude Code introuvable (commande « claude »)")
+    print(("✅" if lire_autorisation() else "❌") + " Autorisé dans Firefox")
+    hote = etat_hote()
+    print({"ok": "✅ Firefox ouvert, extension connectée et autorisée",
+           "absent": "❌ Firefox fermé, extension en pause, ou pont pas encore déclaré (redémarrer Firefox)",
+           "refuse": "❌ Firefox joignable mais connexion pas autorisée (relancer « installer »)"}[hote])
+    return 0 if hote == "ok" else 1
+
+
+def desinstaller() -> int:
+    for d in dossiers_hotes_firefox():
+        m = d / f"{NOM_HOTE}.json"
+        if m.exists():
+            m.unlink()
+            dire(f"🗑️  Retiré : {m}")
+    claude = trouver_claude()
+    if claude:
+        subprocess.run([claude, "mcp", "remove", "--scope", "user", NOM_MCP],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        dire(f"🗑️  Retiré de Claude Code (« {NOM_MCP} »)")
+    revoquer_autorisation()
+    dossier = dossier_installation()
+    if dossier.is_dir():
+        shutil.rmtree(dossier)
+        dire(f"🗑️  Retiré : {dossier}")
+    dire("✅ Goupil est désinstallé. Il reste l'extension, à retirer dans Firefox si tu le veux.")
+    return 0
+
+
+# =============================================================================
+#  Point d'entrée
+# =============================================================================
+def main() -> None:
+    # Firefox lance l'hôte avec deux arguments : le chemin du manifeste et
+    # l'identifiant de l'extension (le lanceur ajoute « hote » devant)
+    if len(sys.argv) >= 2 and sys.argv[1] == "hote":
+        asyncio.run(role_hote())
         return
 
-    logging.basicConfig(
-        level=logging.DEBUG if options.verbeux else logging.INFO,
-        format="%(levelname)s %(message)s",
+    analyse = argparse.ArgumentParser(
+        prog="goupil",
+        description="Goupil : pont entre Claude et Firefox (https://github.com/Skollforge/goupil)",
     )
-    asyncio.run(principal(options.port))
+    analyse.add_argument("--version", action="version", version=f"Goupil {VERSION}")
+    commandes = analyse.add_subparsers(dest="commande")
+    inst = commandes.add_parser("installer", help="installe le pont, le déclare à Firefox et à Claude Code")
+    inst.add_argument("--sans-claude", action="store_true",
+                      help="ne pas toucher à Claude Code (affiche seulement la commande)")
+    commandes.add_parser("etat", help="diagnostic : qu'est-ce qui est en place ?")
+    commandes.add_parser("desinstaller", help="retire tout ce que « installer » a posé")
+    commandes.add_parser("mcp", help="serveur MCP « stdio » (lancé par Claude Code)")
+    options = analyse.parse_args()
+
+    if options.commande == "installer":
+        sys.exit(installer(options.sans_claude))
+    if options.commande == "etat":
+        sys.exit(etat())
+    if options.commande == "desinstaller":
+        sys.exit(desinstaller())
+    if options.commande == "mcp":
+        role_mcp()
+        return
+    analyse.print_help()
 
 
 if __name__ == "__main__":

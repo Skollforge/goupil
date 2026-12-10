@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  autoriser.html — la question posée une fois, quand un client Claude veut
+  se servir de Goupil : « Autoriser / Refuser ». Fermer la fenêtre = refuser.
+-->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Goupil</title>
+  <style>
+    :root { --fond: #ffffff; --texte: #1c1b22; --doux: #5b5b66; --bord: #d7d7db; --accent: #e66000; }
+    @media (prefers-color-scheme: dark) {
+      :root { --fond: #23222b; --texte: #fbfbfe; --doux: #b0b0bb; --bord: #52525e; --accent: #ff9a3c; }
+    }
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 18px 22px; background: var(--fond); color: var(--texte); }
+    header { display: flex; align-items: center; gap: 10px; }
+    header img { width: 40px; height: 40px; }
+    h1 { font-size: 18px; margin: 0; }
+    p { margin: 10px 0; }
+    .doux { color: var(--doux); font-size: 13px; }
+    .boutons { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+    button { font: inherit; padding: 7px 18px; border-radius: 6px; border: 1px solid var(--bord);
+             background: var(--fond); color: var(--texte); cursor: pointer; }
+    #autoriser { background: var(--accent); border-color: var(--accent); color: #fff; }
+  </style>
+</head>
+<body>
+  <header><img src="icone.svg" alt=""><h1 data-t="titre"></h1></header>
+  <p data-t="question"></p>
+  <p class="doux" data-t="portee"></p>
+  <p class="doux" data-t="prudence"></p>
+  <div class="boutons">
+    <button id="refuser" data-t="refuser" autofocus></button>
+    <button id="autoriser" data-t="autoriser"></button>
+  </div>
+  <script src="autoriser.js"></script>
+</body>
+</html>

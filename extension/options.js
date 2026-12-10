@@ -1,77 +1,147 @@
 // =============================================================================
-//  options.js — page d'options : appairage, sites interdits, pause, port,
-//  onglets Paramètres / À propos / Infos, textes FR ou EN.
-//  Les valeurs vivent dans storage.local ; background.js les surveille.
+//  options.js — page d'options : connexion à Claude (bouton « Copier le
+//  prompt »), sites interdits, pause, onglets Paramètres / À propos / Infos,
+//  textes FR ou EN. Les réglages vivent dans storage.local ; background.js
+//  les surveille.
 // =============================================================================
 "use strict";
 
-const FORMAT_CLE = /^GOUPIL-[A-Za-z0-9_-]{43}$/;
+// --- Le prompt à donner à Claude Code -------------------------------------------
+// Des étapes fixes et vérifiables : Claude ne fait que les exécuter. Le gros
+// du travail est fait par « goupil.py installer », toujours identique.
+function prompt(fr) {
+  const { url, sha256 } = GOUPIL_PY;
+  const fichier = "~/.local/share/goupil/goupil.py";
+  return fr ? `Relie-toi à mon Firefox grâce à l'extension Goupil, sur ce PC Linux. Exécute exactement ces étapes, sans rien improviser ni sauter :
+
+1. Télécharge le pont de Goupil (avec curl, ou wget si curl est absent) :
+   mkdir -p ~/.local/share/goupil && curl -fsSL -o ${fichier} ${url}
+
+2. Vérifie son empreinte SHA-256. Si elle ne correspond pas, arrête tout, efface le fichier et préviens-moi :
+   echo "${sha256}  $HOME/.local/share/goupil/goupil.py" | sha256sum -c -
+
+3. Lance l'installation. Elle attend que je clique « Autoriser » dans Firefox : laisse-lui jusqu'à 3 minutes.
+   python3 ${fichier} installer
+
+4. Dis-moi ce qui s'est passé, puis demande-moi de te relancer (ou de taper /mcp) pour que les outils Firefox apparaissent.
+
+Code source et explications : https://github.com/Skollforge/goupil (licence MIT).`
+    : `Connect yourself to my Firefox through the Goupil extension, on this Linux PC. Run exactly these steps, without improvising or skipping any:
+
+1. Download Goupil's bridge (with curl, or wget if curl is missing):
+   mkdir -p ~/.local/share/goupil && curl -fsSL -o ${fichier} ${url}
+
+2. Check its SHA-256 fingerprint. If it does not match, stop, delete the file and tell me:
+   echo "${sha256}  $HOME/.local/share/goupil/goupil.py" | sha256sum -c -
+
+3. Run the installer. It waits for me to click "Allow" in Firefox: give it up to 3 minutes.
+   python3 ${fichier} installer
+
+4. Tell me what happened, then ask me to restart you (or type /mcp) so the Firefox tools show up.
+
+Source code and explanations: https://github.com/Skollforge/goupil (MIT license).`;
+}
 
 // --- Traductions (français si Firefox est en français, anglais sinon) -------
 const TEXTES = {
   fr: {
     ongletParametres: "Paramètres", ongletApropos: "À propos", ongletInfos: "Infos",
-    appairage: "Appairage avec le pont",
-    appairageAide: "Une seule fois : lance cette commande dans un terminal, puis colle la clé affichée ci-dessous. Le pont et l'extension se reconnaîtront ensuite tout seuls, et aucun autre programme ne pourra se faire passer pour l'un ou l'autre.",
-    cle: "Clé d'appairage", appairer: "Appairer", desappairer: "Désappairer",
-    cleOk: "✅ Extension appairée.", cleAbsente: "Pas encore appairée.",
-    cleInvalide: "Clé invalide : elle commence par « GOUPIL- » et fait 50 caractères.",
+    connexion: "Connexion à Claude Code",
+    connexionAide: "Une seule fois, en trois gestes :",
+    etape1: "Clique « Copier le prompt » ci-dessous.",
+    etape2: "Colle-le dans Claude Code et laisse-le faire.",
+    etape3: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre, puis relance Claude Code.",
+    transparence: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans ~/.local/share/goupil/. Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Rien n'est installé ailleurs, rien ne demande de mot de passe administrateur, aucun port réseau n'est ouvert.",
+    copier: "Copier le prompt", copie: "Copié ✔ — colle-le dans Claude Code.",
+    voirPrompt: "Voir le prompt avant de le copier",
+    manuel: "Tu préfères le faire toi-même ? Les mêmes commandes, à la main, sont dans le README (GitHub).",
+    autreSysteme: "Windows et macOS : pas encore pris en charge, ça arrive. Goupil fonctionne aujourd'hui sous Linux.",
+    revoquer: "Retirer l'accès de Claude", revoque: "Accès retiré : Claude devra redemander ton accord.",
+    revoqueImpossible: "Pont non connecté : rien à retirer pour l'instant.",
     sites: "Sites interdits",
     sitesAide: "Un domaine par ligne (sous-domaines compris). Goupil n'y lit rien et n'y fait rien, même si l'onglet est dans le groupe « Claude ». Idéal pour la banque, les impôts, le gestionnaire de mots de passe…",
-    general: "Général", pause: "En pause (Claude ne peut plus piloter Firefox)", port: "Port du pont",
-    enregistrer: "Enregistrer", enregistre: "Enregistré ✔", portInvalide: "Port invalide (1024 à 65535).",
-    etatOn: "● Connecté au pont : Claude peut piloter les onglets du groupe « Claude ».",
-    etatPause: "● En pause.", etatCle: "● Pas encore appairé : voir ci-dessous.",
-    etatRefus: "● Clé refusée par le pont, ou faux pont : refais l'appairage.",
-    etatOff: "● Pont introuvable : est-il lancé ? (goupil etat)",
+    general: "Général", pause: "En pause (Claude ne peut plus piloter Firefox)",
+    enregistrer: "Enregistrer", enregistre: "Enregistré ✔",
+    etatOn: "● Prêt : Claude peut piloter les onglets du groupe « Claude ».",
+    etatPause: "● En pause.",
+    etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude Code » ci-dessous.",
+    etatMaj: "● Le pont doit être mis à jour : refais la connexion ci-dessous (même prompt, il remplace l'ancien).",
+    etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
     aproposIntro: "Goupil laisse Claude piloter ton Firefox de tous les jours, à travers un petit programme local, le pont. Rien ne quitte ton ordinateur.",
     version: "Version", auteur: "Auteur", licence: "Licence", code: "Code source", soutien: "Soutenir le projet",
-    credits: "Le pont s'appuie sur le SDK Python MCP, Uvicorn et Starlette. Icônes : Skollforge.",
+    credits: "Le pont n'utilise que la bibliothèque standard de Python. Icônes : Skollforge.",
     nonAffilie: "Projet indépendant, non affilié à Anthropic ni à Mozilla. Extension signée par Mozilla.",
     badge: "Le badge de l'icône",
-    badgeOn: "connecté et authentifié : Claude peut agir", badgeOff: "pont introuvable",
-    badgePause: "en pause (clic sur l'icône pour reprendre)", badgeCle: "pas encore appairé",
-    badgeRefus: "clé refusée ou faux pont : refaire l'appairage",
+    badgeOn: "prêt : Claude peut agir", badgeOff: "pas encore relié à Claude (ou Firefox n'a pas pu lancer le pont)",
+    badgePause: "en pause (clic sur l'icône pour reprendre)",
+    badgeMaj: "le pont installé n'a pas la même version que l'extension",
+    badgeOccupe: "un autre Firefox utilise déjà le pont",
+    fonctionnement: "Fonctionnement",
+    fonctionnementTexte: "Firefox lance lui-même goupil.py (« native messaging ») et l'arrête en se fermant. Claude Code le joint par une prise privée, dans un dossier que seul ton compte peut ouvrir. Aucun port réseau, aucun serveur, aucune donnée envoyée au projet.",
     securite: "Sécurité",
-    securiteTexte: "Claude n'agit que dans le groupe d'onglets « Claude », jamais sur les sites interdits, et n'écrit jamais dans un champ de mot de passe. Aucun code venu de l'extérieur n'est exécuté. Rien ne quitte ton ordinateur. Un clic sur l'icône met tout en pause.",
+    securiteTexte: "Claude n'agit que dans le groupe d'onglets « Claude », jamais sur les sites interdits, et n'écrit jamais dans un champ de mot de passe. Aucun code venu de l'extérieur n'est exécuté. Un clic sur l'icône met tout en pause. Le contenu des pages que Claude lit part chez le fournisseur de l'IA par ton propre client Claude, comme si tu l'y collais toi-même.",
     depannage: "Dépannage",
+    empreinte: "Pont attendu : goupil.py {v}, SHA-256 {s}",
   },
   en: {
     ongletParametres: "Settings", ongletApropos: "About", ongletInfos: "Info",
-    appairage: "Pairing with the bridge",
-    appairageAide: "Only once: run this command in a terminal, then paste the key it prints below. The bridge and the extension will then recognise each other on their own, and no other program can impersonate either of them.",
-    cle: "Pairing key", appairer: "Pair", desappairer: "Unpair",
-    cleOk: "✅ Extension paired.", cleAbsente: "Not paired yet.",
-    cleInvalide: "Invalid key: it starts with “GOUPIL-” and is 50 characters long.",
+    connexion: "Connect to Claude Code",
+    connexionAide: "Only once, in three steps:",
+    etape1: "Click “Copy the prompt” below.",
+    etape2: "Paste it into Claude Code and let it work.",
+    etape3: "Click “Allow” in the Goupil window that opens, then restart Claude Code.",
+    transparence: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in ~/.local/share/goupil/. Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Nothing is installed anywhere else, no administrator password is asked, no network port is opened.",
+    copier: "Copy the prompt", copie: "Copied ✔ — paste it into Claude Code.",
+    voirPrompt: "See the prompt before copying it",
+    manuel: "Prefer doing it yourself? The same commands, by hand, are in the README (GitHub).",
+    autreSysteme: "Windows and macOS: not supported yet, coming soon. Goupil works on Linux today.",
+    revoquer: "Remove Claude's access", revoque: "Access removed: Claude will have to ask again.",
+    revoqueImpossible: "Bridge not connected: nothing to remove right now.",
     sites: "Blocked sites",
     sitesAide: "One domain per line (subdomains included). Goupil reads nothing and does nothing there, even if the tab is in the “Claude” group. Ideal for your bank, taxes, password manager…",
-    general: "General", pause: "Paused (Claude can no longer drive Firefox)", port: "Bridge port",
-    enregistrer: "Save", enregistre: "Saved ✔", portInvalide: "Invalid port (1024 to 65535).",
-    etatOn: "● Connected to the bridge: Claude can drive the tabs of the “Claude” group.",
-    etatPause: "● Paused.", etatCle: "● Not paired yet: see below.",
-    etatRefus: "● Key refused by the bridge, or fake bridge: pair again.",
-    etatOff: "● Bridge not found: is it running? (goupil etat)",
+    general: "General", pause: "Paused (Claude can no longer drive Firefox)",
+    enregistrer: "Save", enregistre: "Saved ✔",
+    etatOn: "● Ready: Claude can drive the tabs of the “Claude” group.",
+    etatPause: "● Paused.",
+    etatOff: "● Not connected to Claude yet: see “Connect to Claude Code” below.",
+    etatMaj: "● The bridge needs an update: connect again below (same prompt, it replaces the old one).",
+    etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
     aproposIntro: "Goupil lets Claude drive your everyday Firefox through a small local program, the bridge. Nothing leaves your computer.",
     version: "Version", auteur: "Author", licence: "License", code: "Source code", soutien: "Support the project",
-    credits: "The bridge relies on the MCP Python SDK, Uvicorn and Starlette. Icons: Skollforge.",
+    credits: "The bridge only uses Python's standard library. Icons: Skollforge.",
     nonAffilie: "Independent project, not affiliated with Anthropic or Mozilla. Extension signed by Mozilla.",
     badge: "The icon badge",
-    badgeOn: "connected and authenticated: Claude can act", badgeOff: "bridge not found",
-    badgePause: "paused (click the icon to resume)", badgeCle: "not paired yet",
-    badgeRefus: "key refused or fake bridge: pair again",
+    badgeOn: "ready: Claude can act", badgeOff: "not connected to Claude yet (or Firefox could not start the bridge)",
+    badgePause: "paused (click the icon to resume)",
+    badgeMaj: "the installed bridge does not match the extension version",
+    badgeOccupe: "another Firefox already uses the bridge",
+    fonctionnement: "How it works",
+    fonctionnementTexte: "Firefox itself starts goupil.py (“native messaging”) and stops it when it closes. Claude Code reaches it through a private socket, in a folder only your account can open. No network port, no server, no data sent to the project.",
     securite: "Security",
-    securiteTexte: "Claude only acts in the “Claude” tab group, never on blocked sites, and never types into a password field. No code from outside is ever executed. Nothing leaves your computer. One click on the icon pauses everything.",
+    securiteTexte: "Claude only acts in the “Claude” tab group, never on blocked sites, and never types into a password field. No code from outside is ever executed. One click on the icon pauses everything. The content of pages Claude reads goes to the AI provider through your own Claude client, as if you had pasted it there yourself.",
     depannage: "Troubleshooting",
+    empreinte: "Expected bridge: goupil.py {v}, SHA-256 {s}",
   },
 };
-const T = (navigator.language || "").toLowerCase().startsWith("fr") ? TEXTES.fr : TEXTES.en;
-document.documentElement.lang = T === TEXTES.fr ? "fr" : "en";
+const FR = (navigator.language || "").toLowerCase().startsWith("fr");
+const T = FR ? TEXTES.fr : TEXTES.en;
+document.documentElement.lang = FR ? "fr" : "en";
 for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t] ?? el.textContent;
 
 const $ = (id) => document.getElementById(id);
 const version = browser.runtime.getManifest().version;
 $("version").textContent = "v" + version;
 $("version2").textContent = version;
+$("prompt").textContent = prompt(FR);
+$("empreinte").textContent = T.empreinte.replace("{v}", GOUPIL_PY.version).replace("{s}", GOUPIL_PY.sha256);
+
+// Windows / macOS : pas encore
+browser.runtime.getPlatformInfo().then(({ os }) => {
+  if (os !== "linux") {
+    $("linux").hidden = true;
+    $("autreSysteme").hidden = false;
+  }
+});
 
 // --- Onglets -----------------------------------------------------------------
 for (const bouton of document.querySelectorAll('[role="tab"]')) {
@@ -84,54 +154,43 @@ for (const bouton of document.querySelectorAll('[role="tab"]')) {
   });
 }
 
-// --- État de la connexion ------------------------------------------------------
+// --- État de la liaison --------------------------------------------------------
 async function afficherEtat() {
   let e;
   try { e = await browser.runtime.sendMessage({ type: "etat" }); } catch { return; }
   const [texte, ok] = e.enPause ? [T.etatPause, false]
-    : !e.appaire ? [T.etatCle, false]
-      : e.connecte ? [T.etatOn, true]
-        : e.refus ? [T.etatRefus, false]
-          : [T.etatOff, false];
+    : !e.connecte ? [T.etatOff, false]
+      : e.occupe ? [T.etatOccupe, false]
+        : e.versionPont !== e.version ? [T.etatMaj, false]
+          : [T.etatOn, true];
   $("etat").textContent = texte;
   $("etat").className = "etat " + (ok ? "ok" : "ko");
-  $("etatCle").textContent = e.appaire ? T.cleOk : T.cleAbsente;
 }
 
 async function charger() {
-  const r = await browser.storage.local.get(["port", "pause", "sitesInterdits"]);
-  $("port").value = r.port || 47615;
+  const r = await browser.storage.local.get(["pause", "sitesInterdits"]);
   $("pause").checked = !!r.pause;
   $("sites").value = (r.sitesInterdits || []).join("\n");
   afficherEtat();
 }
 
-// --- Appairage -----------------------------------------------------------------
-$("appairer").addEventListener("click", async () => {
-  const cle = $("cle").value.trim();
-  if (!FORMAT_CLE.test(cle)) {
-    $("etatCle").textContent = T.cleInvalide;
-    return;
-  }
-  await browser.storage.local.set({ cle });
-  $("cle").value = ""; // la clé ne reste pas affichée
-  setTimeout(afficherEtat, 1500);
+// --- Connexion -------------------------------------------------------------------
+$("copier").addEventListener("click", async () => {
+  await navigator.clipboard.writeText(prompt(FR));
+  $("copie").textContent = T.copie;
+  // Firefox réessaie aussitôt de lancer le pont (au lieu d'attendre 10 s)
+  browser.runtime.sendMessage({ type: "reessayer" });
 });
 
-$("desappairer").addEventListener("click", async () => {
-  await browser.storage.local.remove("cle");
-  setTimeout(afficherEtat, 300);
+$("revoquer").addEventListener("click", async () => {
+  const fait = await browser.runtime.sendMessage({ type: "revoquer" });
+  $("revoque").textContent = fait ? T.revoque : T.revoqueImpossible;
 });
 
 // --- Enregistrer ---------------------------------------------------------------
 $("enregistrer").addEventListener("click", async () => {
-  const port = parseInt($("port").value, 10);
-  if (!(port >= 1024 && port <= 65535)) {
-    $("enregistre").textContent = T.portInvalide;
-    return;
-  }
   const sitesInterdits = $("sites").value.split(/\s+/).map((s) => s.trim()).filter(Boolean);
-  await browser.storage.local.set({ port, pause: $("pause").checked, sitesInterdits });
+  await browser.storage.local.set({ pause: $("pause").checked, sitesInterdits });
   $("enregistre").textContent = T.enregistre;
   setTimeout(() => { $("enregistre").textContent = ""; afficherEtat(); }, 1500);
 });

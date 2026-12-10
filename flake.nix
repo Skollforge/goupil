@@ -9,7 +9,7 @@
 #                                    nix develop -c tests/lancer.sh
 # =============================================================================
 {
-  description = "Goupil — let Claude Code drive your everyday Firefox through a local MCP bridge";
+  description = "Goupil — let Claude drive your everyday Firefox (native messaging + MCP stdio bridge)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -27,7 +27,7 @@
       devShells = pourChaque (pkgs: {
         default = pkgs.mkShell {
           packages = [
-            (pkgs.python3.withPackages (p: with p; [ mcp uvicorn starlette websockets ]))
+            pkgs.python3   # le pont et les tests n'utilisent que la bibliothèque standard
             pkgs.firefox
             pkgs.web-ext
             pkgs.curl

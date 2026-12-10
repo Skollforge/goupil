@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Goupil – browser pilot for Claude",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Lets Claude drive your everyday Firefox through a local, authenticated bridge. Nothing leaves your computer. Unofficial.",
   "author": "Skollforge",
   "homepage_url": "https://github.com/Skollforge/goupil",
@@ -20,7 +20,8 @@
     "tabGroups",
     "storage",
     "webRequest",
-    "webNavigation"
+    "webNavigation",
+    "nativeMessaging"
   ],
 
   "background": {
