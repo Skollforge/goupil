@@ -372,7 +372,7 @@ projects going.
   security, privileges, privacy, personal data) · non-Anthropic reviewer
   Qwen3-Coder, Alibaba, run locally (security and quality) · tools Bandit,
   Ruff, ShellCheck, deadnix, gitleaks, statix — full review of v0.3.0,
-  12/10/2026: 6 critical or important issues found, 6 fixed.
+  12/10/2026: 7 critical or important issues found, 7 fixed.
 
 \* *AI-assisted development, under the supervision of a human who steers,
 tests and validates.*
