@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/Skollforge/goupil/releases/latest"><img alt="Dernière version" src="https://img.shields.io/github/v/release/Skollforge/goupil?label=version"></a>
   <img alt="Signée par Mozilla" src="https://img.shields.io/badge/sign%C3%A9e%20par-Mozilla-ff7139?logo=firefoxbrowser&logoColor=white">
-  <img alt="Firefox 139+" src="https://img.shields.io/badge/Firefox-139%2B-blue">
+  <img alt="Firefox 140+" src="https://img.shields.io/badge/Firefox-140%2B-blue">
   <a href="LICENSE"><img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-green"></a>
   <a href="https://ko-fi.com/skollforge"><img alt="Soutenir sur Ko-fi" src="https://img.shields.io/badge/Ko--fi-soutenir-ff5e5b?logo=kofi&logoColor=white"></a>
 </p>
@@ -29,6 +29,26 @@ n'importe quelle extension, sans réglage de développeur. Identifiant :
 **🔐 Verrouillé depuis la 0.2.0** : seul Claude Code (avec son jeton) peut
 parler au pont, et le pont et l'extension se prouvent mutuellement leur
 identité avant toute chose. Voir [Sécurité](#sécurité).
+
+## À propos : ce qui marche aujourd'hui
+
+| Plateforme | État |
+|---|---|
+| **Linux** + Claude Code | ✅ fonctionne |
+| Claude Desktop (tout système) | ⏳ arrive en 0.3 |
+| Windows, macOS | ⚠️ non testés |
+| Firefox installé en Flatpak | ⚠️ pas encore pris en charge |
+| Firefox pour Android | ❌ non pris en charge |
+
+- Claude ne pilote Firefox **que lorsqu'il est ouvert**.
+- **Pourquoi pas Android ?** Firefox pour Android n'a ni native messaging ni
+  groupes d'onglets, sur lesquels Goupil s'appuie pour rester verrouillé. Le
+  faire marcher obligerait à ouvrir des failles de sécurité : on ne le fera pas.
+- **Confidentialité** : Goupil ne collecte rien, pas même les rapports de
+  plantage, et n'envoie rien au projet. La seule chose qui quitte ton
+  ordinateur, c'est ce que Claude lit dans une page : elle part chez le
+  fournisseur de l'IA par ton propre client Claude, exactement comme si tu
+  l'y avais collée toi-même.
 
 ## Démarrage rapide
 

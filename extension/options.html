@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   options.html — page d'options de Goupil : Paramètres, À propos, Infos,
-  et le petit bouton « Coffee » (soutien Ko-fi). Textes en français ou en
+  avec le lien de soutien Ko-fi dans À propos. Textes en français ou en
   anglais selon la langue de Firefox (traductions dans options.js).
 -->
 <html>
@@ -26,11 +26,8 @@
     header img { width: 36px; height: 36px; }
     header h1 { font-size: 18px; margin: 0; flex: 1; }
     header .version { color: var(--doux); font-weight: normal; font-size: 13px; }
-    #coffee { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px;
               border: 1px solid var(--bord); border-radius: 999px; color: var(--texte);
               text-decoration: none; font-size: 13px; background: var(--carte); }
-    #coffee:hover { border-color: var(--accent); }
-    #coffee img { width: 22px; height: 22px; }
     nav { display: flex; gap: 4px; border-bottom: 1px solid var(--bord); margin-bottom: 14px; }
     nav button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--doux);
                  padding: 6px 12px; font: inherit; cursor: pointer; }
@@ -55,15 +52,14 @@
           overflow-x: auto; font-size: 12px; margin: 6px 0; }
     table { border-collapse: collapse; } td { padding: 2px 12px 2px 0; vertical-align: top; }
     a { color: var(--accent); }
+    a.kofi { display: inline-flex; align-items: center; gap: 4px; }
+    a.kofi img { width: 18px; height: 18px; }
   </style>
 </head>
 <body>
   <header>
     <img src="icone.svg" alt="">
     <h1>Goupil <span class="version" id="version"></span></h1>
-    <a id="coffee" href="https://ko-fi.com/skollforge" target="_blank" rel="noopener noreferrer">
-      <img src="coffee.svg" alt=""><span>Coffee</span>
-    </a>
   </header>
 
   <nav role="tablist">
@@ -114,7 +110,7 @@
       <tr><td data-t="code"></td>
           <td><a href="https://github.com/Skollforge/goupil" target="_blank" rel="noopener noreferrer">github.com/Skollforge/goupil</a></td></tr>
       <tr><td data-t="soutien"></td>
-          <td><a href="https://ko-fi.com/skollforge" target="_blank" rel="noopener noreferrer">ko-fi.com/skollforge</a></td></tr>
+          <td><a class="kofi" href="https://ko-fi.com/skollforge" target="_blank" rel="noopener noreferrer"><img src="coffee.svg" alt="">ko-fi.com/skollforge</a></td></tr>
     </table>
     <p class="aide" data-t="credits"></p>
     <p class="aide" data-t="nonAffilie"></p>

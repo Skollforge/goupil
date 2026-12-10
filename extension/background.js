@@ -45,7 +45,7 @@ function majBadge() {
     : !cle
       ? ["CLÉ", "#e65100", "Goupil : pas encore appairé (voir les options de l'extension)"]
       : connecte
-        ? ["ON", "#2e7d32", "Goupil : connecté à Claude Code (clic pour mettre en pause)"]
+        ? ["ON", "#2e7d32", "Goupil : connecté à Claude (clic pour mettre en pause)"]
         : refus
           ? ["!!", "#c62828", "Goupil : clé refusée ou faux pont, refaire l'appairage (options)"]
           : ["OFF", "#9e9e9e", "Goupil : pont introuvable (clic pour mettre en pause)"];
