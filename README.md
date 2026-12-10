@@ -2,202 +2,339 @@
 
 <h1 align="center">Goupil</h1>
 
+<p align="center"><strong>Claude drives your everyday Firefox.</strong></p>
+
 <p align="center">
+  <a href="https://addons.mozilla.org/firefox/addon/goupil@skollforge.github.io/"><img alt="Firefox Add-ons" src="https://img.shields.io/amo/v/goupil@skollforge.github.io?label=Firefox%20Add-ons&logo=firefoxbrowser&logoColor=white&color=ff7139"></a>
   <a href="https://github.com/Skollforge/goupil/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Skollforge/goupil?label=release"></a>
-  <img alt="Signed by Mozilla" src="https://img.shields.io/badge/signed%20by-Mozilla-ff7139?logo=firefoxbrowser&logoColor=white">
   <img alt="Firefox 140+" src="https://img.shields.io/badge/Firefox-140%2B-blue">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-supported-success?logo=linux&logoColor=white">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://ko-fi.com/skollforge"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=kofi&logoColor=white"></a>
 </p>
 
 <p align="center"><em>Version française : <a href="README.fr.md">README.fr.md</a></em></p>
 
-**Let Claude Code drive your everyday Firefox**: tabs, page reading, clicks,
-typing, screenshots, console and network, with the sessions you are already
-signed in to. Modelled on the "Claude in Chrome" extension, with the **same
-tool names and parameters**.
+Goupil is a Firefox extension that lets **Claude Code** (Anthropic's
+assistant) use your Firefox: open tabs, read pages, click, fill in forms,
+take screenshots, read the console and the network. With **the sessions you
+are already signed in to**, inside a clearly separated "Claude" tab group.
+The tools have the **same names and parameters** as those of the official
+"Claude in Chrome" extension.
 
 *Goupil* is the Old French word for "fox".
 
 > Independent project, not affiliated with Anthropic or Mozilla.
 
-**✅ The extension is signed by Mozilla.** Every release ships a `.xpi`
-signed through addons.mozilla.org (AMO). Regular Firefox installs it like
-any other add-on, no developer settings needed. Add-on ID:
-`goupil@skollforge.github.io`.
+---
 
-**🔐 Locked down since 0.2.0**: only Claude Code (with its token) can talk
-to the bridge, and the bridge and the extension prove to each other who they
-are before anything happens. See [Security](#security).
+## Contents
 
-## About: what works today
+- [What works today](#what-works-today)
+- [Install in 3 steps](#install-in-3-steps)
+- [Am I at risk of being hacked?](#am-i-at-risk-of-being-hacked)
+- [What Goupil installs on your computer](#what-goupil-installs-on-your-computer)
+- [Manual install](#manual-install) (GPG verification, pipx, NixOS)
+- [How it works under the hood](#how-it-works-under-the-hood)
+- [Security in detail](#security-in-detail)
+- [Tools](#tools) · [Known limits](#known-limits)
+- [Troubleshooting](#troubleshooting) · [Uninstall](#uninstall)
+- [Privacy](#privacy)
+- [Development](#development) · [Support](#support) · [License and credits](#license-and-credits)
+
+---
+
+## What works today
 
 | Platform | State |
 |---|---|
-| **Linux** + Claude Code | ✅ works |
-| Claude Desktop (any OS) | ⏳ coming in 0.3 |
-| Windows, macOS | ⚠️ untested |
-| Firefox installed as a Flatpak | ⚠️ not supported yet |
-| Firefox for Android | ❌ not supported |
+| **Linux** + Claude Code | ✅ works (regular Firefox, Ubuntu's Snap) |
+| Firefox as a Flatpak | ⚠️ not tested yet (Firefox 157+ and `xdg-native-messaging-proxy` required) |
+| Claude Desktop | ⏳ planned (`.mcpb` bundle) |
+| Windows, macOS | ⏳ planned, not supported yet |
+| Firefox for Android | ❌ never: see below |
 
-- Claude only drives Firefox **while it is open**.
-- **Why no Android?** Firefox for Android has neither native messaging nor
-  tab groups, which Goupil relies on to stay locked down. Making it work
-  would mean opening security holes, so we won't.
-- **Privacy**: Goupil collects nothing, not even crash reports, and sends
-  nothing to the project. The only thing that leaves your computer is what
-  Claude reads in a page, which goes to the AI provider through your own
-  Claude client, exactly as if you had pasted it there yourself.
+- Claude only drives Firefox **while Firefox is open**.
+- **Why not Android?** Firefox for Android has neither *native messaging*
+  nor tab groups, two building blocks Goupil's security relies on. Making
+  it work would mean opening security holes: we won't do it.
+- You need **Python 3.8 or newer**, already present on every mainstream
+  Linux distribution (Ubuntu, Fedora, Mint, Debian…).
 
-## Quick start
+## Install in 3 steps
 
-1. Run the bridge ([details](#1-the-bridge)). On first start it creates its
-   two secrets in `~/.config/goupil/`.
-2. Register it in Claude Code, with its token:
-   ```bash
-   claude mcp add --transport http --scope user firefox http://127.0.0.1:47615/mcp \
-     --header "Authorization: Bearer $(goupil jeton)"
-   ```
-3. Download the signed `.xpi` from the
-   [latest release](https://github.com/Skollforge/goupil/releases/latest),
-   open it with Firefox (or drag it onto a Firefox window) and click **Add**.
-4. Pair the extension, **once**: run `goupil appairer`, copy the key it
-   prints into Goupil's options (*Settings* tab), click **Pair**. The badge
-   turns **ON**.
-5. Ask Claude Code to do something in Firefox. 🦊
+1. **Install the extension** from
+   [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/goupil@skollforge.github.io/).
+   Its options open by themselves.
+2. In the **Settings** tab, click **"Copy the prompt"**, paste it into
+   **Claude Code** and let it work. It downloads the bridge, **checks its
+   fingerprint**, then installs it.
+3. A small Goupil window opens in Firefox: click **"Allow"**. Restart
+   Claude Code (or type `/mcp`). The icon's badge turns **ON**. 🦊
 
-## How it works
+That's it: no administrator password, no network port, no key to copy by
+hand. To see the prompt **before** copying it, expand "See the prompt
+before copying it" in the options: it is three ordinary commands, which you
+can also [type yourself](#manual-install).
 
+## Am I at risk of being hacked?
+
+The short answer: **Goupil opens no door to the Internet.** Here is what you
+need to know, without jargon.
+
+**What is protected**
+
+- 🏠 **Everything stays at home.** Goupil talks to no server, not ours
+  (there isn't one), not anyone else's. It opens no network port: a hacker
+  on the Internet or on the café Wi-Fi has nothing to knock on.
+- 🔑 **Nobody can pretend to be Goupil.** Firefox itself starts the bridge,
+  and only for the Goupil extension. A fake program cannot slip in between.
+- ✋ **Nothing happens without your consent.** The first time a Claude
+  client wants to use Firefox, a window asks you "Allow / Refuse". You can
+  take that access back at any time in the options.
+- 🗂️ **Claude stays in its corner.** It only acts on tabs in the "Claude"
+  group. Your other tabs, it doesn't see them.
+- 🚫 **Your sensitive sites stay out of reach.** Add your bank, your taxes,
+  your password manager to the *blocked sites*: Goupil reads nothing and
+  does nothing there.
+- 🔒 **Never any password.** Goupil refuses to type into a password field
+  and never shows what is in one.
+- ⏸️ **One click to stop everything.** A click on the icon pauses Goupil.
+- ✅ **Checked code.** The extension is reviewed and signed by Mozilla. The
+  bridge is open source, and its fingerprint is engraved in the extension:
+  a modified version is refused at install time.
+
+**What nobody can protect you from**
+
+- 🦠 **A virus already installed on your computer.** If it runs under your
+  account, it can already read your whole Firefox profile, with or without
+  Goupil. Goupil doesn't make things worse, but it doesn't fix them either.
+- 🎭 **Pages booby-trapped to fool an AI** (*prompt injection*). A page can
+  contain hidden text that tries to give orders to Claude. Keep an eye on
+  what Claude does, put your sensitive sites in the blocked sites, and use
+  the pause when in doubt.
+
+## What Goupil installs on your computer
+
+In full transparency, here is **everything** the prompt has Claude Code do,
+and nothing else:
+
+| What | Where | Why |
+|---|---|---|
+| `goupil.py`, the bridge (a single Python file, ~1,000 lines, open source) | `~/.local/share/goupil/` | relays Claude's requests to Firefox |
+| `goupil-hote`, a 2-line launcher | `~/.local/share/goupil/` | lets Firefox start the bridge |
+| `goupil.json`, the declaration to Firefox | `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/` | tells Firefox: "the Goupil extension, and it alone, may start this program" |
+| a `firefox` entry in Claude Code | `~/.claude.json` (via `claude mcp add`) | tells Claude Code how to reach the bridge |
+| `autorisation`, a random secret | `~/.config/goupil/` (readable by you only) | created when you click "Allow" |
+
+- The bridge is downloaded from **this GitHub repository**, at the tag of
+  your extension's version. Claude Code checks its **SHA-256 fingerprint**,
+  engraved in the Mozilla-signed extension, **before** running it.
+- The bridge uses **only Python's standard library**: no dependency to
+  download, no `pip install`.
+- No `sudo`, no service running all the time: the bridge only lives while
+  Firefox is open.
+- `python3 ~/.local/share/goupil/goupil.py desinstaller` removes everything
+  (see [Uninstall](#uninstall)).
+
+## Manual install
+
+For those who prefer to do everything by hand, or to check before running.
+
+### With the file and its GPG signature
+
+```bash
+mkdir -p ~/.local/share/goupil && cd ~/.local/share/goupil
+curl -fsSLO https://github.com/Skollforge/goupil/releases/latest/download/goupil.py
+curl -fsSLO https://github.com/Skollforge/goupil/releases/latest/download/goupil.py.asc
 ```
-Claude Code ──HTTP (MCP) + token──► Python bridge ◄──WebSocket + mutual proof── Firefox extension
-                127.0.0.1:47615/mcp                 127.0.0.1:47615/ws
+
+Check the signature with Skollforge's GPG key (file `skollforge.asc` in
+this repository; compare its fingerprint:
+`CE7C 65E5 7940 1FA0 F2C3  808E 9336 E2F4 D99A 4A91`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Skollforge/goupil/main/skollforge.asc | gpg --import
+gpg --verify goupil.py.asc goupil.py
 ```
 
-- `pont/goupil.py`: the bridge (*pont* means bridge) and the `goupil`
-  command. A stateless MCP "streamable HTTP" server for Claude Code plus a
-  WebSocket server for the extension, on one port. It only translates; the
-  logic lives in the extension. Works with the MCP Python SDK 1.x and 2.x.
-- `extension/`: the Firefox extension (Manifest V2, which Mozilla keeps
-  supporting: a persistent background page keeps the WebSocket stable).
-  - `background.js`: bridge connection and authentication, tabs,
-    screenshots, network log, blocked sites.
-  - `content.js`: page reading, `ref_N` references, clicks, typing.
-  - `options.html`: *Settings*, *About*, *Info* tabs.
-- `nixos/module.nix`: a hardened systemd **user** service for the bridge.
-- `tests/`: end-to-end tests that behave like Claude Code, plus a fake
-  extension and a fake bridge that must be turned away.
+Then:
 
-### The `goupil` command
+```bash
+python3 ~/.local/share/goupil/goupil.py installer
+```
 
-| Command | What it does |
-|---|---|
-| `goupil` | runs the bridge (what the service does) |
-| `goupil appairer` | prints the pairing key to paste into the extension |
-| `goupil jeton` | prints Claude Code's token |
-| `goupil etat` | is the bridge running? is the extension connected? |
-| `goupil renouveler jeton` / `cle` | replaces a secret (if it leaked) |
+Click "Allow" in Firefox, restart Claude Code. Without Claude Code (another
+MCP client), add `--sans-claude`: the command to declare in your client is
+printed.
 
-## Tools
+### With pipx (or uv)
 
-`tabs_context`, `tabs_create`, `tabs_close`, `navigate`, `computer`
-(click, type, key, scroll, screenshot, zoom, hover, drag…), `read_page`,
-`find`, `form_input`, `get_page_text`, `read_console_messages`,
-`read_network_requests`, `resize_window`.
+```bash
+pipx install git+https://github.com/Skollforge/goupil
+goupil installer
+```
 
-Unlike Claude in Chrome there is **no `javascript_tool`**: running code
-received from outside is exactly what an attacker would want (reading
-cookies, for instance), and Mozilla forbids it. Everything Goupil does is
-written in the extension itself.
+(`uv tool install git+https://github.com/Skollforge/goupil` works too.)
 
-## Security
-
-- **Claude Code ↔ bridge**: `/mcp` requires `Authorization: Bearer <token>`
-  (256 random bits in `~/.config/goupil/jeton`, readable by you only).
-  Without it: `403`. Other programs, Flatpak apps (they share the host's
-  network), other users and containers are turned away.
-- **Bridge ↔ extension**: on every connection, both prove they know the
-  pairing key (`~/.config/goupil/cle-extension`) with an HMAC-SHA256
-  challenge-response, with fresh random numbers each time. **The key never
-  travels.** A fake extension is rejected by the bridge; a fake bridge (a
-  program grabbing the port while the real one is stopped) is ignored by
-  the extension, whose badge turns red **!!**.
-- **"Claude" tab group only**: Claude only touches tabs in that group. To
-  hand it one of your tabs, drag the tab into the group.
-- **Blocked sites** (options): a list of domains where Goupil reads nothing
-  and does nothing (your bank, taxes, password manager…).
-- **Passwords**: Goupil never types into a password field and only shows
-  `••••` for their values.
-- **Web pages only**: `navigate` accepts `http(s)://` addresses, never
-  `javascript:`, `file:`, `data:`…
-- **Kill switch**: click the toolbar icon to pause or resume.
-- Everything stays on **127.0.0.1**; nothing is sent anywhere else. The
-  network log lives in memory only and secrets in URLs are masked.
-
-### What it does not protect against
-
-- A malicious program **already running under your account, outside any
-  sandbox**, can read the secrets in your home folder… but it can already
-  read your Firefox profile directly. Goupil does not make that worse.
-- Web pages can contain text meant to trick an AI agent (*prompt
-  injection*). Keep an eye on what Claude does, keep the "Claude" group
-  small, use blocked sites and the pause button.
-
-## Known limits (Firefox vs Chrome)
-
-- Firefox gives extensions no equivalent of Chrome's debugger protocol, so
-  clicks and keys are **synthesized events** (not `isTrusted`). This works on
-  the vast majority of sites, but popups opened by a click may be blocked,
-  CSS `:hover` does not apply and search suggestions may not show. Use
-  `form_input` for `<select>` lists.
-- `<iframe>` contents are not explored (main frame only).
-- Pages closed to extensions: `about:` pages, `addons.mozilla.org`…
-
-## Install
-
-### 1. The bridge
-
-**NixOS (flake):**
+### NixOS
 
 ```nix
 # flake.nix
 inputs.goupil.url = "github:Skollforge/goupil";
 
-# in your NixOS configuration
+# NixOS configuration (Firefox managed by NixOS: programs.firefox.enable = true)
 imports = [ inputs.goupil.nixosModules.default ];
-services.goupil.enable = true;   # also puts the `goupil` command in your PATH
+services.goupil.enable = true;   # "goupil" command + declaration to Firefox
 ```
 
-**Elsewhere:** Python 3.10+ with `mcp` (1.x or 2.x), `uvicorn`, `starlette`
-and `websockets`, then run `python3 pont/goupil.py` (option `--port`,
-default 47615).
+Then, once: `claude mcp add --scope user firefox -- goupil mcp`.
 
-### 2. Register it in Claude Code
+## How it works under the hood
+
+```
+Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► goupil.py hôte ◄──native messaging── Firefox (Goupil)
+                               started by Claude Code       $XDG_RUNTIME_DIR/        started by Firefox
+                                                            goupil/pont.sock
+```
+
+- **Native messaging.** The extension calls
+  `runtime.connectNative("goupil")`. Firefox reads
+  `~/.mozilla/native-messaging-hosts/goupil.json` (or the XDG copy, read
+  first from Firefox 164 on), checks that the extension is listed in
+  `allowed_extensions`, then starts `goupil-hote` and talks to it over its
+  standard input and output (JSON messages prefixed with their 32-bit
+  length). The bridge lives **as long as the connection**: pause, closing
+  Firefox or stopping the extension, and Firefox stops it.
+- **Firefox Snap (Ubuntu).** The Snap does not start the host itself: it
+  goes through the `xdg-desktop-portal` portal ("WebExtensions"), which
+  reads the manifest in `~/.mozilla/native-messaging-hosts/` **on the host
+  machine** and starts the bridge **outside the sandbox**.
+- **Private Unix socket.** The host opens `$XDG_RUNTIME_DIR/goupil/pont.sock`
+  (folder `700`, socket `600`, in-memory folder wiped at logout).
+  Fallback: `/tmp/goupil-<uid>/`, with an owner check.
+  **No TCP port.** A second Firefox (another profile) finds the socket
+  taken and says so (badge **2×**).
+- **MCP over stdio.** Claude Code starts `goupil.py mcp`, a hand-written
+  "stdio" MCP server (standard library only). It speaks **both
+  generations** of the protocol: the modern one (2026-07-28, stateless,
+  `server/discover` and version in `_meta`) and the older one
+  (`initialize`, up to 2025-11-25). Each `tools/call` opens a connection to
+  the socket, presents the authorization, then relays the action.
+- **Authorization.** Without a valid authorization, the host asks the
+  extension to open the "Allow / Refuse" window (2 minutes, closing =
+  refusing). Accepted: the host creates `~/.config/goupil/autorisation`
+  (256 random bits, `600`), which the relay then presents on every
+  connection (constant-time comparison). "Remove Claude's access", in the
+  options, deletes it.
+- **Allowlist.** The host only relays the 12 known tools. The extension
+  only runs code written in `background.js` and `content.js`: no code
+  received from outside is ever executed.
+- **Fingerprint.** `outils/empreinte.sh` engraves the SHA-256 fingerprint
+  of `pont/goupil.py` into `extension/empreinte.js`. The prompt contains
+  it, and the tests check that it is up to date. The extension and the
+  bridge always share the same version number; if the installed bridge has
+  a different version, the badge turns **MAJ** (update needed).
+
+## Security in detail
+
+| Threat | Defence |
+|---|---|
+| An attacker on the network (Internet, public Wi-Fi) | no open port, no server: nothing to attack |
+| A web page trying to reach the bridge | no HTTP port; a page has access neither to Unix sockets nor to native messaging |
+| A fake bridge pretending to be Goupil | Firefox only starts the declared program, and only for the id `goupil@skollforge.github.io` |
+| A fake `goupil.py` (hacked repository, tampered download) | SHA-256 fingerprint engraved in the Mozilla-signed extension, checked before launch; GPG-signed release |
+| Another Unix account, a container, a Flatpak app | socket in `$XDG_RUNTIME_DIR` (`700`): invisible to them, unless explicitly permitted |
+| A program sending arbitrary orders to the bridge | authorization required; only the 12 known tools get through |
+| Claude wandering off into your other tabs | "Claude" group only; blocked sites; `navigate` limited to `http(s)://` |
+| Typing or reading passwords | refused (`form_input`, `type`, `key`); content shown as `••••` |
+| Running arbitrary code in pages | no `javascript_tool` (Mozilla forbids it, and it is exactly what an attacker would want) |
+| Secrets in network log URLs | sensitive parameters (`token`, `key`, `session`…) masked; log kept in memory only |
+
+**Out of reach**: malicious software already running under your account
+(it can already read your Firefox profile) and prompt injection (see above).
+
+## Tools
+
+| Tool | Role |
+|---|---|
+| `tabs_context` | lists the tabs in the "Claude" group (creates it if needed) |
+| `tabs_create` / `tabs_close` | opens / closes a tab in the group |
+| `navigate` | goes to an `http(s)://` address, or `back` / `forward` |
+| `computer` | click, double and triple click, right click, typing, keys, scrolling, dragging, hovering, screenshot, zoom, wait |
+| `read_page` | the page's accessibility tree, with `ref_N` references |
+| `find` | finds elements described in plain language |
+| `form_input` | fills in a field, a checkbox, a list |
+| `get_page_text` | main text of the page |
+| `read_console_messages` | console messages |
+| `read_network_requests` | the tab's network requests |
+| `resize_window` | resizes the window |
+
+## Known limits
+
+- Firefox gives extensions no equivalent of Chrome's debugging protocol:
+  clicks and keys are **simulated events** (not `isTrusted`). This works on
+  the vast majority of sites, but a popup opened by a click may be blocked,
+  CSS `:hover` does not apply and search suggestions may not show. Use
+  `form_input` for `<select>` lists.
+- `<iframe>` contents are not explored (main frame only).
+- Pages closed to extensions: `about:` pages, `addons.mozilla.org`…
+- Only one Firefox at a time can be driven.
+
+## Troubleshooting
 
 ```bash
-claude mcp add --transport http --scope user firefox http://127.0.0.1:47615/mcp \
-  --header "Authorization: Bearer $(goupil jeton)"
+python3 ~/.local/share/goupil/goupil.py etat
 ```
 
-The tools then appear as `mcp__firefox__*` in new sessions. If you run
-`goupil renouveler jeton`, remove the entry (`claude mcp remove firefox`)
-and add it again.
+shows, line by line, what is in place and what is missing.
 
-### 3. The extension
+| Badge | Meaning | What to do |
+|---|---|---|
+| **ON** | ready | nothing 🦊 |
+| **OFF** | Firefox could not start the bridge | do the install, or restart Firefox right after |
+| **II** | paused | click the icon |
+| **MAJ** | update needed: the bridge is not at the extension's version | copy the prompt from the options into Claude Code again |
+| **2×** | another Firefox is already using the bridge | close the other Firefox |
 
-Grab the signed `.xpi` from the
-[releases](https://github.com/Skollforge/goupil/releases), open it with
-Firefox and click **Add**. On NixOS you can also install it declaratively
-with the `ExtensionSettings` policy (`installation_mode = "force_installed"`,
-`install_url` pointing to the release asset).
+- **Claude Code doesn't see the tools**: open a new session, or type
+  `/mcp`. Check with `claude mcp get firefox`.
+- **Nothing opens for "Allow"**: restart Firefox, then run
+  `python3 ~/.local/share/goupil/goupil.py installer` again.
 
-To check a downloaded file: it is a zip archive containing
-`META-INF/cose.sig` and `META-INF/mozilla.rsa` (Mozilla's signature), and
-Firefox refuses it if a single byte was changed.
+## Uninstall
 
-Then pair it **once**: `goupil appairer`, paste the key in the options,
-**Pair**.
+```bash
+python3 ~/.local/share/goupil/goupil.py desinstaller
+```
 
-If you change the bridge port, set the same port in the extension options.
+removes the bridge, the declarations to Firefox, the Claude Code entry and
+the authorization. Only the extension remains, to be removed in Firefox
+(`about:addons`).
+
+## Privacy
+
+- Goupil collects **nothing**: no statistics, no crash reports, no data
+  sent to the project. There is no Goupil server.
+- The bridge keeps **no log** on disk.
+- The only thing that leaves your computer is what **Claude reads** in a
+  page (text, screenshots): it goes to the AI provider **through your own
+  Claude client**, exactly as if you had pasted it there yourself. Claude
+  Code may also keep screenshots in its session history
+  (`~/.claude/projects/`).
+
+## Development
+
+Tests run in a throwaway environment: temporary home, headless Firefox with
+a fresh profile. Your real installation is not touched.
+
+```bash
+nix develop -c tests/lancer.sh
+# without Nix: python3, firefox and web-ext in the PATH, then tests/lancer.sh
+```
+
+After any change to `pont/goupil.py`: `outils/empreinte.sh`
+(the tests remind you if needed).
 
 ### Signing your own build
 
@@ -211,25 +348,22 @@ export WEB_EXT_API_KEY WEB_EXT_API_SECRET
 web-ext sign --source-dir extension --artifacts-dir signe --channel unlisted
 ```
 
-Change the `id` in `extension/manifest.json` first (an add-on ID belongs to
-one AMO account) and bump `version` before each new signature.
-
-## Tests
-
-Everything runs in a throwaway setup (temporary secrets, test port,
-headless Firefox with a fresh profile): your real installation is not
-touched.
-
-```bash
-nix develop -c tests/lancer.sh
-```
+First change the `id` in `extension/manifest.json` (an ID belongs to a
+single AMO account), as well as `ID_EXTENSION` in `pont/goupil.py`.
 
 ## Support
 
 Goupil is free. If it saves you time, you can buy me a coffee on
-**[Ko-fi](https://ko-fi.com/skollforge)** ☕ — it is what keeps these
+**[Ko-fi](https://ko-fi.com/skollforge)** ☕: it is what keeps these
 projects going.
 
-## License
+## License and credits
 
 [MIT](LICENSE) © 2026 Skollforge
+
+- Developed by Claude Opus 5.5, Anthropic · under the supervision of
+  Skollforge · © Skollforge — vibe coding 2026\*
+- 95% vibe coding.
+
+\* *AI-assisted development, under the supervision of a human who steers,
+tests and validates.*

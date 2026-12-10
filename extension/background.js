@@ -1,16 +1,17 @@
 // =============================================================================
 //  background.js — page de fond (permanente) de Goupil
 //
-//  - garde une connexion WebSocket avec le pont local (127.0.0.1 uniquement)
-//    et se reconnecte tout seul ;
-//  - exécute les requêtes du pont : onglets, navigation, captures d'écran,
-//    journal réseau ; délègue la lecture et les actions dans la page à
-//    content.js ;
+//  - lance le pont (goupil.py) par le « native messaging » de Firefox : c'est
+//    Firefox qui démarre le programme déclaré pour Goupil, et lui seul. Pas
+//    de port réseau, pas de clé à coller : personne ne peut se faire passer
+//    pour le pont ;
+//  - exécute les actions demandées par Claude à travers le pont : onglets,
+//    navigation, captures d'écran, journal réseau ; délègue la lecture et les
+//    actions dans la page à content.js ;
 //  - ne laisse Claude agir que sur les onglets du groupe « Claude », hors
 //    des sites interdits par l'utilisateur ;
-//  - n'obéit qu'au VRAI pont : à chaque connexion, le pont et l'extension
-//    se prouvent mutuellement qu'ils connaissent la clé d'appairage
-//    (défi-réponse HMAC-SHA256, la clé ne circule jamais).
+//  - demande l'accord de l'utilisateur (fenêtre « Autoriser / Refuser »)
+//    avant qu'un client Claude puisse s'en servir la première fois.
 //
 //  Aucun code reçu de l'extérieur n'est jamais exécuté : chaque action est
 //  écrite ici ou dans content.js (règle de Mozilla, et sécurité).
@@ -18,8 +19,7 @@
 "use strict";
 
 const TITRE_GROUPE = "Claude";
-const PORT_PAR_DEFAUT = 47615;
-const FORMAT_CLE = /^GOUPIL-[A-Za-z0-9_-]{43}$/;
+const NOM_HOTE = "goupil";        // le nom déclaré à Firefox par « goupil.py installer »
 
 // Taille maximale des captures renvoyées à Claude (au-delà, l'API les réduit
 // de toute façon) : 1568 px sur le grand côté et ~1,15 mégapixel.
@@ -27,131 +27,87 @@ const COTE_MAX = 1568;
 const PIXELS_MAX = 1.15e6;
 
 // ---------------------------------------------------------------------------
-//  Connexion au pont
+//  Liaison avec le pont
 // ---------------------------------------------------------------------------
-let ws = null;
-let connecte = false;
+let hote = null;              // port natif vers goupil.py
+let connecte = false;         // le pont a dit bonjour
+let occupe = false;           // un autre Firefox (ou profil) tient déjà le pont
+let versionPont = "";
 let enPause = false;
-let port = PORT_PAR_DEFAUT;
-let delaiReconnexion = 1000;
+let delaiReconnexion = 2000;
 let minuteurReconnexion = null;
-let cle = "";                 // clé d'appairage (storage.local)
-let refus = false;            // dernière tentative : preuve refusée ou faux pont
 let sitesInterdits = [];      // domaines où Goupil refuse d'agir
+
+const VERSION = browser.runtime.getManifest().version;
 
 function majBadge() {
   const [texte, couleur, titre] = enPause
     ? ["II", "#b58900", "Goupil : en pause (clic pour reprendre)"]
-    : !cle
-      ? ["CLÉ", "#e65100", "Goupil : pas encore appairé (voir les options de l'extension)"]
-      : connecte
-        ? ["ON", "#2e7d32", "Goupil : connecté à Claude (clic pour mettre en pause)"]
-        : refus
-          ? ["!!", "#c62828", "Goupil : clé refusée ou faux pont, refaire l'appairage (options)"]
-          : ["OFF", "#9e9e9e", "Goupil : pont introuvable (clic pour mettre en pause)"];
+    : !connecte
+      ? ["OFF", "#9e9e9e", "Goupil : pas encore relié à Claude (voir les options de l'extension)"]
+      : occupe
+        ? ["2×", "#c62828", "Goupil : un autre Firefox utilise déjà le pont"]
+        : versionPont !== VERSION
+          ? ["MAJ", "#e65100", "Goupil : le pont doit être mis à jour (voir les options)"]
+          : ["ON", "#2e7d32", "Goupil : prêt pour Claude (clic pour mettre en pause)"];
   browser.browserAction.setBadgeText({ text: texte });
   browser.browserAction.setBadgeBackgroundColor({ color: couleur });
   browser.browserAction.setTitle({ title: titre });
 }
 
-// --- Défi-réponse -----------------------------------------------------------
-const encodeur = new TextEncoder();
-
-function hex(octets) {
-  return [...new Uint8Array(octets)].map((o) => o.toString(16).padStart(2, "0")).join("");
-}
-
-async function hmacHex(texte) {
-  const k = await crypto.subtle.importKey("raw", encodeur.encode(cle), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return hex(await crypto.subtle.sign("HMAC", k, encodeur.encode(texte)));
-}
-
-// Comparaison en temps constant (ne révèle pas où les chaînes diffèrent)
-function egales(a, b) {
-  if (typeof a !== "string" || a.length !== b.length) return false;
-  let ecart = 0;
-  for (let i = 0; i < a.length; i++) ecart |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return ecart === 0;
-}
-
-// Messages reçus AVANT l'authentification : seule la poignée de main compte
-async function poigneeDeMain(socket, brut) {
-  let m;
-  try { m = JSON.parse(brut); } catch { socket.close(); return; }
-  if (m && m.type === "defi" && !socket.nonceExt && /^[0-9a-f]{32}$/.test(m.nonce)) {
-    socket.noncePont = m.nonce;
-    socket.nonceExt = hex(crypto.getRandomValues(new Uint8Array(16)));
-    const preuve = await hmacHex(`goupil-extension|${socket.noncePont}|${socket.nonceExt}`);
-    socket.send(JSON.stringify({ type: "preuve", nonce: socket.nonceExt, preuve,
-      version: browser.runtime.getManifest().version }));
-  } else if (m && m.type === "ok" && socket.nonceExt) {
-    const attendue = await hmacHex(`goupil-pont|${socket.nonceExt}|${socket.noncePont}`);
-    if (!egales(m.preuve, attendue)) {
-      socket.close(); // faux pont : on ne l'écoute pas
-      return;
-    }
-    socket.authentifie = true;
-    connecte = true;
-    refus = false;
-    delaiReconnexion = 1000;
-    majBadge();
-  } else {
-    socket.close();
-  }
-}
-
 function connecter() {
   clearTimeout(minuteurReconnexion);
-  if (enPause || ws || !cle) return;
-  let socket;
-  try {
-    socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-  } catch (e) {
-    planifierReconnexion();
-    return;
-  }
-  ws = socket;
-  socket.onmessage = (evenement) => {
-    if (socket.authentifie) traiter(socket, evenement.data);
-    else poigneeDeMain(socket, evenement.data);
-  };
-  socket.onclose = () => {
-    if (ws === socket) ws = null;
-    // Preuve envoyée mais pas de preuve valable en retour : clé refusée
-    // par le pont, ou faux pont
-    if (socket.nonceExt && !socket.authentifie) refus = true;
+  if (enPause || hote) return;
+  // Firefox lance goupil.py s'il est déclaré ; sinon la liaison se coupe
+  // aussitôt (pont pas encore installé) et on réessaie un peu plus tard
+  const port = browser.runtime.connectNative(NOM_HOTE);
+  hote = port;
+  port.onMessage.addListener((message) => recevoir(port, message));
+  port.onDisconnect.addListener(() => {
+    if (hote === port) hote = null;
     connecte = false;
+    occupe = false;
     majBadge();
     planifierReconnexion();
-  };
-  socket.onerror = () => {}; // onclose suit toujours : rien à faire ici
+  });
 }
 
 function planifierReconnexion() {
   if (enPause) return;
   clearTimeout(minuteurReconnexion);
   minuteurReconnexion = setTimeout(connecter, delaiReconnexion);
-  delaiReconnexion = Math.min(delaiReconnexion * 2, 10000); // 1 s, 2 s… 10 s max
+  delaiReconnexion = Math.min(delaiReconnexion * 2, 10000); // 2 s, 4 s… 10 s max
 }
 
 function deconnecter() {
   clearTimeout(minuteurReconnexion);
-  if (ws) {
-    const socket = ws;
-    ws = null;
-    socket.close();
+  if (hote) {
+    const port = hote;
+    hote = null;
+    port.disconnect(); // Firefox arrête alors goupil.py
   }
   connecte = false;
   majBadge();
 }
 
-async function traiter(socket, brut) {
-  let requete;
-  try {
-    requete = JSON.parse(brut);
-  } catch {
-    return;
+function recevoir(port, message) {
+  if (!message || typeof message !== "object") return;
+  if (message.type === "bonjour") {
+    connecte = true;
+    occupe = !!message.occupe;
+    versionPont = String(message.version || "");
+    delaiReconnexion = 2000;
+    majBadge();
+  } else if (message.type === "accord") {
+    demanderAccord().then((accepte) => {
+      if (hote === port) port.postMessage({ type: "accord", accepte });
+    });
+  } else if (typeof message.id === "number") {
+    traiter(port, message);
   }
+}
+
+async function traiter(port, requete) {
   const { id, method, params = {} } = requete;
   let reponse;
   try {
@@ -161,8 +117,48 @@ async function traiter(socket, brut) {
   } catch (e) {
     reponse = { id, error: (e && e.message) || String(e) };
   }
-  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(reponse));
+  if (hote === port) port.postMessage(reponse);
 }
+
+// ---------------------------------------------------------------------------
+//  Accord de l'utilisateur : une petite fenêtre « Autoriser / Refuser »,
+//  ouverte quand un client Claude se présente pour la première fois.
+//  (« let » : les tests remplacent cette fonction pour répondre à ta place.)
+// ---------------------------------------------------------------------------
+const DELAI_ACCORD = 120000;   // comme le pont : 2 minutes pour répondre
+let accordEnCours = null;      // { promesse, conclure, fenetreId }
+
+let demanderAccord = async () => {
+  if (accordEnCours) return accordEnCours.promesse;
+  let resoudre;
+  const promesse = new Promise((r) => { resoudre = r; });
+  const demande = { promesse, fenetreId: null };
+  demande.conclure = (accepte) => {
+    if (accordEnCours !== demande) return;
+    accordEnCours = null;
+    clearTimeout(demande.minuteur);
+    resoudre(accepte);
+    if (demande.fenetreId !== null) browser.windows.remove(demande.fenetreId).catch(() => {});
+  };
+  demande.minuteur = setTimeout(() => demande.conclure(false), DELAI_ACCORD);
+  accordEnCours = demande;
+  // Fenêtre visible et au premier plan : l'utilisateur doit la voir
+  try {
+    const fenetre = await browser.windows.create({
+      url: browser.runtime.getURL("autoriser.html"), type: "popup", width: 480, height: 380, focused: true,
+    });
+    demande.fenetreId = fenetre.id;
+    if (accordEnCours !== demande) browser.windows.remove(fenetre.id).catch(() => {});
+  } catch {
+    demande.conclure(false); // impossible d'afficher la question : on refuse
+  }
+  return promesse;
+};
+
+// Fenêtre fermée sans répondre : c'est un refus
+browser.windows.onRemoved.addListener((id) => {
+  if (accordEnCours && accordEnCours.fenetreId === id) accordEnCours.conclure(false);
+});
 
 // Clic sur l'icône : pause / reprise (l'interrupteur de sécurité)
 browser.browserAction.onClicked.addListener(() => {
@@ -171,15 +167,10 @@ browser.browserAction.onClicked.addListener(() => {
 
 // Réglages : TOUJOURS relus dans le stockage (jamais pris d'un évènement),
 // pour qu'une lecture lente au démarrage ne puisse pas écraser une valeur
-// plus récente. Renvoie true si la connexion doit être refaite.
+// plus récente. Renvoie true si la liaison doit être refaite.
 async function chargerReglages() {
-  const r = await browser.storage.local.get(["port", "pause", "cle", "sitesInterdits"]);
-  const nouvelleCle = FORMAT_CLE.test(r.cle || "") ? r.cle : "";
-  const nouveauPort = r.port || PORT_PAR_DEFAUT;
-  const aRefaire = nouvelleCle !== cle || nouveauPort !== port || !!r.pause !== enPause;
-  if (nouvelleCle !== cle) refus = false;
-  cle = nouvelleCle;
-  port = nouveauPort;
+  const r = await browser.storage.local.get(["pause", "sitesInterdits"]);
+  const aRefaire = !!r.pause !== enPause;
   enPause = !!r.pause;
   sitesInterdits = normaliserSites(r.sitesInterdits);
   return aRefaire;
@@ -198,14 +189,33 @@ browser.storage.onChanged.addListener((_changements, zone) => {
   if (zone === "local") appliquerReglages();
 });
 
-// Demande de la page d'options (les pages web ne peuvent pas écrire ici)
+// Messages des pages de l'extension (options, fenêtre d'accord). On vérifie
+// l'adresse de l'expéditeur : un script injecté dans une page web a l'adresse
+// de cette page, jamais celle d'une page de l'extension.
 browser.runtime.onMessage.addListener((message, expediteur) => {
-  if (expediteur.id !== browser.runtime.id) return undefined;
-  if (message && message.type === "etat") {
-    return Promise.resolve({ connecte, enPause, appaire: !!cle, refus });
+  if (expediteur.id !== browser.runtime.id || !message) return undefined;
+  const page = expediteur.url || "";
+  if (!page.startsWith(browser.runtime.getURL(""))) return undefined;
+
+  if (message.type === "etat") {
+    return Promise.resolve({ connecte, enPause, occupe, versionPont, version: VERSION });
+  }
+  if (message.type === "reponseAccord" && page === browser.runtime.getURL("autoriser.html")) {
+    if (accordEnCours) accordEnCours.conclure(message.accepte === true);
+    return Promise.resolve(true);
+  }
+  if (message.type === "revoquer") {
+    if (hote && connecte) hote.postMessage({ type: "revoquer" });
+    return Promise.resolve(connecte);
+  }
+  if (message.type === "reessayer") {
+    delaiReconnexion = 2000;
+    connecter();
+    return Promise.resolve(true);
   }
   return undefined;
 });
+
 
 // ---------------------------------------------------------------------------
 //  Sites interdits : Goupil n'y lit rien et n'y fait rien
@@ -673,9 +683,13 @@ const ACTIONS = {
 // ---------------------------------------------------------------------------
 //  Démarrage
 // ---------------------------------------------------------------------------
-// Première installation : on ouvre les options pour guider l'appairage
-browser.runtime.onInstalled.addListener(({ reason }) => {
-  if (reason === "install") browser.runtime.openOptionsPage();
+// Première installation, ou passage de la 0.2 (appairage par clé) à la
+// liaison native : on ouvre les options pour guider la connexion
+browser.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
+  if (reason === "install" || (reason === "update" && /^0\.[0-2]\./.test(previousVersion || ""))) {
+    browser.runtime.openOptionsPage();
+    browser.storage.local.remove(["cle", "port"]); // réglages de la 0.2, devenus inutiles
+  }
 });
 
 chargerReglages().then(() => {

@@ -1,0 +1,27 @@
+# pyproject.toml — pour installer le pont avec pipx ou uv (solution manuelle) :
+#   pipx install git+https://github.com/Skollforge/goupil@v0.3.0
+#   goupil installer
+# Aucune dépendance : le pont n'utilise que la bibliothèque standard.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "goupil"
+version = "0.3.0"
+description = "Bridge between Claude and the Goupil Firefox extension (native messaging + MCP stdio)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Skollforge" }]
+requires-python = ">=3.8"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Skollforge/goupil"
+
+[project.scripts]
+goupil = "goupil:main"
+
+[tool.setuptools]
+package-dir = { "" = "pont" }
+py-modules = ["goupil"]

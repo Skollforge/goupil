@@ -3,3 +3,6 @@ signe/
 extension/.amo-upload-uuid
 web-ext-artifacts/
 result
+__pycache__/
+*.egg-info/
+build/

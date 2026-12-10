@@ -1,6 +1,7 @@
 <!doctype html>
 <!--
-  options.html — page d'options de Goupil : Paramètres, À propos, Infos,
+  options.html — page d'options de Goupil : Paramètres (connexion à Claude,
+  sites interdits, pause), À propos, Infos,
   avec le lien de soutien Ko-fi dans À propos. Textes en français ou en
   anglais selon la langue de Firefox (traductions dans options.js).
 -->
@@ -54,6 +55,8 @@
     a { color: var(--accent); }
     a.kofi { display: inline-flex; align-items: center; gap: 4px; }
     a.kofi img { width: 18px; height: 18px; }
+    pre#prompt { white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
+    .transparence { border-left: 3px solid var(--accent); padding-left: 10px; }
   </style>
 </head>
 <body>
@@ -73,15 +76,26 @@
     <div class="etat" id="etat"></div>
 
     <fieldset>
-      <legend data-t="appairage"></legend>
-      <p class="aide" data-t="appairageAide"></p>
-      <pre>goupil appairer</pre>
-      <label><span data-t="cle"></span>
-        <input type="text" id="cle" autocomplete="off" spellcheck="false" placeholder="GOUPIL-…">
-      </label>
-      <button class="action principal" id="appairer" data-t="appairer"></button>
-      <button class="action" id="desappairer" data-t="desappairer"></button>
-      <p class="aide" id="etatCle"></p>
+      <legend data-t="connexion"></legend>
+      <div id="linux">
+        <p data-t="connexionAide"></p>
+        <ol>
+          <li data-t="etape1"></li>
+          <li data-t="etape2"></li>
+          <li data-t="etape3"></li>
+        </ol>
+        <p class="aide transparence" data-t="transparence"></p>
+        <button class="action principal" id="copier" data-t="copier"></button>
+        <span class="aide" id="copie"></span>
+        <details>
+          <summary data-t="voirPrompt"></summary>
+          <pre id="prompt"></pre>
+        </details>
+        <p class="aide" data-t="manuel"></p>
+      </div>
+      <p id="autreSysteme" hidden data-t="autreSysteme"></p>
+      <button class="action" id="revoquer" data-t="revoquer"></button>
+      <span class="aide" id="revoque"></span>
     </fieldset>
 
     <fieldset>
@@ -93,7 +107,6 @@
     <fieldset>
       <legend data-t="general"></legend>
       <label><input type="checkbox" id="pause"> <span data-t="pause"></span></label>
-      <label><span data-t="port"></span> <input type="number" id="port" min="1024" max="65535"></label>
     </fieldset>
 
     <button class="action principal" id="enregistrer" data-t="enregistrer"></button>
@@ -124,9 +137,14 @@
         <tr><td><b>ON</b></td><td data-t="badgeOn"></td></tr>
         <tr><td><b>OFF</b></td><td data-t="badgeOff"></td></tr>
         <tr><td><b>II</b></td><td data-t="badgePause"></td></tr>
-        <tr><td><b>CLÉ</b></td><td data-t="badgeCle"></td></tr>
-        <tr><td><b>!!</b></td><td data-t="badgeRefus"></td></tr>
+        <tr><td><b>MAJ</b></td><td data-t="badgeMaj"></td></tr>
+        <tr><td><b>2×</b></td><td data-t="badgeOccupe"></td></tr>
       </table>
+    </fieldset>
+    <fieldset>
+      <legend data-t="fonctionnement"></legend>
+      <pre>Claude Code ⇄ goupil.py mcp ⇄ prise privée ⇄ goupil.py (lancé par Firefox) ⇄ Goupil</pre>
+      <p class="aide" data-t="fonctionnementTexte"></p>
     </fieldset>
     <fieldset>
       <legend data-t="securite"></legend>
@@ -134,12 +152,13 @@
     </fieldset>
     <fieldset>
       <legend data-t="depannage"></legend>
-      <pre>goupil etat
-systemctl --user status goupil
-journalctl --user -u goupil -n 50</pre>
+      <pre>python3 ~/.local/share/goupil/goupil.py etat
+python3 ~/.local/share/goupil/goupil.py desinstaller</pre>
+      <p class="aide" id="empreinte"></p>
     </fieldset>
   </section>
 
+  <script src="empreinte.js"></script>
   <script src="options.js"></script>
 </body>
 </html>
