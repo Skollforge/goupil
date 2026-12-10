@@ -377,7 +377,7 @@ projets.
   sécurité, privilèges, confidentialité, infos personnelles) · relecteur hors
   Anthropic Qwen3-Coder, Alibaba, en local (sécurité et qualité) · outils
   Bandit, Ruff, ShellCheck, deadnix, gitleaks, statix — relecture complète de
-  la v0.3.0, 10/12/2026 : 6 problèmes critiques ou importants trouvés, 6 corrigés.
+  la v0.3.0, 10/12/2026 : 7 problèmes critiques ou importants trouvés, 7 corrigés.
 
 \* *Développement assisté par IA, sous la supervision d'un humain qui
 oriente, teste et valide.*
