@@ -251,7 +251,7 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
 | Claude qui s'égare sur tes autres onglets | seulement le groupe « Claude » ; sites interdits ; `navigate` limité à `http(s)://` |
 | Saisie ou lecture de mots de passe | refusées (`form_input`, `type`, `key`) ; contenu affiché `••••` |
 | Exécution de code arbitraire dans les pages | pas de `javascript_tool` (Mozilla l'interdit, et c'est exactement ce que voudrait un attaquant) |
-| Secrets dans les URL du journal réseau | paramètres sensibles (`token`, `key`, `session`…) masqués ; journal en mémoire seulement |
+| Secrets dans les adresses (jetons de connexion, codes OAuth, liens magiques) | paramètres sensibles (`token`, `code`, `session`, `state`…) masqués, y compris après `#`, dans toutes les adresses montrées à Claude ; journal réseau en mémoire seulement, rien noté pour un site interdit |
 
 **Hors de portée** : un logiciel malveillant qui tourne déjà sous ton compte
 (il lit déjà ton profil Firefox) et l'injection de prompt (voir plus haut).
@@ -317,9 +317,13 @@ l'autorisation. Il ne reste que l'extension, à retirer dans Firefox
 
 ## Confidentialité
 
-- Goupil ne collecte **rien** : pas de statistiques, pas de rapports de
+- Le projet ne collecte **rien** : pas de statistiques, pas de rapports de
   plantage, aucune donnée envoyée au projet. Il n'y a pas de serveur Goupil.
 - Le pont ne garde **aucun journal** sur le disque.
+- À l'installation, Firefox t'annonce que Goupil transmet le **contenu des
+  sites** et l'**activité de navigation** : c'est la déclaration honnête de ce
+  qui précède. Ces données vont au pont, puis à ton client Claude, jamais au
+  projet.
 - La seule chose qui quitte ton ordinateur, c'est ce que **Claude lit** dans
   une page (texte, captures d'écran) : elle part chez le fournisseur de l'IA
   **par ton propre client Claude**, exactement comme si tu l'y avais collée

@@ -45,6 +45,7 @@ import itertools
 import json
 import os
 import secrets
+import shlex
 import shutil
 import socket
 import stat
@@ -64,6 +65,7 @@ NOM_MCP = "firefox"                       # outils « mcp__firefox__* » dans Cl
 
 DELAI_ACTION = 90.0          # une action dans Firefox (page lente comprise)
 DELAI_AUTORISATION = 120.0   # le temps de cliquer « Autoriser » dans Firefox
+TAILLE_MAX_VERS_FIREFOX = 1_000_000   # Firefox refuse les messages du pont au-delà de 1 Mo
 DELAI_ATTENTE_HOTE = 45.0    # installer : le temps que Firefox lance l'hôte (il réessaie toutes les 10 s)
 
 # Versions du protocole MCP comprises. Deux générations :
@@ -533,9 +535,14 @@ class Hote:
     async def appeler(self, methode: str, params: dict) -> dict:
         """Envoie une action à l'extension et attend sa réponse."""
         ident = next(self.compteur)
+        message = {"id": ident, "method": methode, "params": params}
+        # Firefox coupe la liaison si un message du pont dépasse 1 Mo : on
+        # refuse proprement avant
+        if len(json.dumps(message, ensure_ascii=False).encode()) > TAILLE_MAX_VERS_FIREFOX:
+            return {"error": "Demande trop grosse pour Firefox (plus de 1 Mo) : découpe-la."}
         attente = asyncio.get_running_loop().create_future()
         self.attentes[ident] = attente
-        self.vers_extension({"id": ident, "method": methode, "params": params})
+        self.vers_extension(message)
         try:
             return await asyncio.wait_for(attente, DELAI_ACTION)
         except asyncio.TimeoutError:
@@ -564,6 +571,9 @@ class Hote:
                 await ecrivain.drain()
 
         try:
+            # 0. Seul un programme de ton compte est servi (vérifié par le noyau)
+            if uid_du_pair(ecrivain.get_extra_info("socket")) != os.getuid():
+                return
             # 1. Présentation : Claude montre son autorisation, ou on demande ton accord
             bonjour = json.loads(await asyncio.wait_for(lecteur.readline(), 10))
             attendue = lire_autorisation()
@@ -606,10 +616,17 @@ class Hote:
                     tache.add_done_callback(taches.discard)
             if taches:
                 await asyncio.gather(*taches, return_exceptions=True)
-        except (asyncio.TimeoutError, ValueError, ConnectionError, AttributeError):
+        except (asyncio.TimeoutError, ValueError, OSError, AttributeError):
             pass
         finally:
             ecrivain.close()
+
+
+def uid_du_pair(s: socket.socket) -> int:
+    """Le compte Unix du programme à l'autre bout de la prise, d'après le
+    noyau (impossible à falsifier)."""
+    brut = s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", brut)[1]   # (pid, uid, gid)
 
 
 def prise_occupee(chemin: Path) -> bool:
@@ -632,16 +649,26 @@ async def role_hote() -> None:
     prise = chemin_prise()
     dossier_prive(prise.parent)
     if prise_occupee(prise):
-        # Un autre Firefox tient déjà la prise : on le dit à l'extension et on
-        # reste muet jusqu'à la fermeture
+        # Un autre Firefox tient déjà la prise : on le dit à l'extension, puis
+        # on surveille. Dès que l'autre se ferme, on s'arrête : l'extension
+        # relance aussitôt un pont, qui prendra la prise libérée.
         hote.vers_extension({"type": "bonjour", "version": VERSION, "occupe": True})
-        await hote.ecouter_extension(lecteur)
+
+        async def attendre_liberation() -> None:
+            while prise_occupee(prise):
+                await asyncio.sleep(5)
+
+        taches = [asyncio.ensure_future(hote.ecouter_extension(lecteur)),
+                  asyncio.ensure_future(attendre_liberation())]
+        await asyncio.wait(taches, return_when=asyncio.FIRST_COMPLETED)
+        for tache in taches:
+            tache.cancel()
         return
     try:
         prise.unlink()   # reste d'un Firefox arrêté brutalement
     except FileNotFoundError:
         pass
-    serveur = await asyncio.start_unix_server(hote.servir_claude, path=str(prise), limit=2**26)
+    serveur = await asyncio.start_unix_server(hote.servir_claude, path=str(prise), limit=TAILLE_MAX_VERS_FIREFOX * 2)
     os.chmod(prise, 0o600)
     inode = os.stat(prise).st_ino
     hote.vers_extension({"type": "bonjour", "version": VERSION, "occupe": False})
@@ -660,19 +687,44 @@ async def role_hote() -> None:
 #  Rôle « mcp » : lancé par Claude Code (MCP sur l'entrée/sortie standard,
 #  un message JSON-RPC par ligne)
 # =============================================================================
-def joindre_hote(delai: float) -> tuple[socket.socket, Any]:
-    """Ouvre la prise et se présente. Renvoie (prise, fichier) prêts à servir."""
+class FirefoxAbsent(ErreurPilote):
+    """Personne n'écoute sur la prise : Firefox fermé, en pause, pas installé."""
+
+
+def commande_diagnostic() -> str:
+    script = dossier_installation() / "goupil.py"
+    return f"python3 {script} etat" if script.exists() else "goupil etat"
+
+
+def joindre_hote(delai: float) -> tuple[socket.socket, Any, dict]:
+    """Ouvre la prise et se présente. Renvoie (prise, fichier, accueil)."""
+    chemin = chemin_prise()
+    # Avant tout envoi : le dossier de la prise doit être à toi et fermé aux
+    # autres (sinon, en repli dans /tmp, un autre compte pourrait y avoir
+    # posé une fausse prise)
+    try:
+        infos = os.lstat(chemin.parent)
+    except OSError:
+        infos = None
+    if infos is not None:
+        prive = stat.S_ISDIR(infos.st_mode) and infos.st_uid == os.getuid()
+        prive = prive and not infos.st_mode & 0o077
+    if infos is not None and not prive:
+        raise ErreurPilote(f"Refus par prudence : {chemin.parent} n'est pas un dossier privé à toi.")
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(delai)
     try:
-        s.connect(str(chemin_prise()))
+        s.connect(str(chemin))
     except OSError:
         s.close()
-        raise ErreurPilote(
+        raise FirefoxAbsent(
             "Firefox n'est pas joignable : est-il ouvert ? L'extension Goupil est-elle "
-            "installée et pas en pause (badge II) ? Diagnostic : "
-            f"python3 {dossier_installation() / 'goupil.py'} etat"
+            f"installée et pas en pause (badge II) ? Diagnostic : {commande_diagnostic()}"
         )
+    # Et l'autre bout doit tourner sous ton compte (vérifié par le noyau)
+    if uid_du_pair(s) != os.getuid():
+        s.close()
+        raise ErreurPilote("Refus par prudence : la prise de Goupil est tenue par un autre compte.")
     fichier = s.makefile("rwb")
     fichier.write(json.dumps({"type": "bonjour", "autorisation": lire_autorisation()}).encode() + b"\n")
     fichier.flush()
@@ -683,11 +735,11 @@ def joindre_hote(delai: float) -> tuple[socket.socket, Any]:
     if not accueil.get("ok"):
         s.close()
         raise ErreurPilote(accueil.get("erreur") or "Firefox n'a pas répondu.")
-    return s, fichier
+    return s, fichier, accueil
 
 
 def demander_a_firefox(methode: str, params: dict) -> Any:
-    s, fichier = joindre_hote(DELAI_ACTION + DELAI_AUTORISATION + 5)
+    s, fichier, _ = joindre_hote(DELAI_ACTION + DELAI_AUTORISATION + 5)
     try:
         fichier.write(json.dumps({"id": 1, "method": methode, "params": params}).encode() + b"\n")
         fichier.flush()
@@ -819,27 +871,53 @@ def trouver_claude() -> Optional[str]:
                  str(Path.home() / ".local" / "bin" / "claude"),
                  str(Path.home() / ".claude" / "local" / "claude")]
     for c in candidats:
-        if c and os.access(c, os.X_OK):
+        if c and os.path.isabs(c) and os.access(c, os.X_OK):
             return c
     return None
 
 
+def claude_cmd(claude: str, *arguments: str) -> subprocess.CompletedProcess:
+    """Lance une commande « claude mcp … » (jamais plus de 60 s)."""
+    try:
+        return subprocess.run([claude, "mcp", *arguments], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess([claude], 1, "", str(e))
+
+
+def entree_claude(claude: str) -> Optional[bool]:
+    """L'entrée « firefox » de Claude Code : None si absente, True si c'est
+    celle de Goupil, False si c'est un AUTRE programme (on n'y touche pas)."""
+    r = claude_cmd(claude, "get", NOM_MCP)
+    if r.returncode != 0:
+        return None
+    return "goupil" in r.stdout.lower()
+
+
 def interpreteur() -> str:
-    """Le Python du système, en chemin absolu, de préférence à celui qui
-    installe : le pont copié dans ~/.local/share/goupil/ ne dépend alors
-    pas d'un environnement pipx ou uv qui pourrait disparaître."""
-    return shutil.which("python3") or sys.executable
-
-
-def commande_mcp() -> list[str]:
-    return [interpreteur(), str(dossier_installation() / "goupil.py"), "mcp"]
+    """Le Python du système, en chemin absolu : le pont installé ne doit pas
+    dépendre d'un environnement passager (venv, pipx, uv, nix-shell)."""
+    if os.access("/usr/bin/python3", os.X_OK):
+        return "/usr/bin/python3"
+    trouve = shutil.which("python3")
+    if trouve and os.path.isabs(trouve):
+        return trouve
+    return sys.executable
 
 
 def ecrire_fichier(chemin: Path, contenu: str, mode: int) -> None:
+    """Écrit de façon atomique, sans jamais suivre un lien symbolique posé
+    à la place du fichier provisoire."""
     chemin.parent.mkdir(parents=True, exist_ok=True)
     provisoire = chemin.with_name(chemin.name + ".tmp")
-    provisoire.write_text(contenu)
-    os.chmod(provisoire, mode)
+    try:
+        os.unlink(provisoire)
+    except FileNotFoundError:
+        pass
+    fd = os.open(provisoire, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "w") as f:
+        f.write(contenu)
+        os.fchmod(f.fileno(), mode)   # au cas où l'umask aurait rogné les droits
     os.replace(provisoire, chemin)
 
 
@@ -847,18 +925,27 @@ def installer(sans_claude: bool) -> int:
     if not sys.platform.startswith("linux"):
         dire("❌ Goupil ne s'installe pour l'instant que sous Linux (Windows et macOS : bientôt).")
         return 1
+    if os.geteuid() == 0:
+        dire("❌ Pas en administrateur (root) : lance l'installation sous ton compte habituel.")
+        return 1
     dossier = dossier_installation()
     script = dossier / "goupil.py"
     lanceur = dossier / "goupil-hote"
+    python = interpreteur()
+    if python.startswith("/nix/store/") or sys.prefix != sys.base_prefix:
+        dire(f"⚠️  Python pris dans un environnement passager ({python}) : si celui-ci disparaît,")
+        dire("   Firefox ne pourra plus lancer le pont (relance alors l'installation).")
 
-    # 1. Le pont, copié à demeure (s'il n'est pas déjà lancé depuis là)
+    # 1. Le pont, copié à demeure. Le prompt le télécharge sous « goupil.py.new »
+    #    et ne le lance qu'une fois l'empreinte vérifiée : on le met en place
+    #    ici, puis on efface le fichier téléchargé.
     source = Path(__file__).resolve()
     if source != script.resolve():
-        dossier.mkdir(parents=True, exist_ok=True)
         ecrire_fichier(script, source.read_text(), 0o755)
-    # Lanceur pour Firefox, Python en chemin absolu (Firefox lancé depuis le
-    # menu n'a pas forcément le même PATH qu'un terminal)
-    ecrire_fichier(lanceur, f'#!/bin/sh\nexec "{interpreteur()}" "{script}" hote "$@"\n', 0o755)
+        if source.name == "goupil.py.new":   # le fichier vérifié par le prompt, désormais inutile
+            source.unlink()
+    # Lanceur pour Firefox, chemins absolus et protégés pour le shell
+    ecrire_fichier(lanceur, f'#!/bin/sh\nexec {shlex.quote(python)} {shlex.quote(str(script))} hote "$@"\n', 0o755)
     dire(f"✅ Pont installé : {script}")
 
     # 2. Déclaration à Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme »
@@ -874,78 +961,89 @@ def installer(sans_claude: bool) -> int:
         dire(f"✅ Déclaré à Firefox : {d / (NOM_HOTE + '.json')}")
 
     # 3. Enregistrement dans Claude Code
+    commande = [python, str(script), "mcp"]
     claude = None if sans_claude else trouver_claude()
     if claude:
-        # On retire d'abord l'ancienne entrée (Goupil 0.2 passait par HTTP)
-        subprocess.run([claude, "mcp", "remove", "--scope", "user", NOM_MCP],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        resultat = subprocess.run([claude, "mcp", "add", "--scope", "user", NOM_MCP, "--", *commande_mcp()],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        if resultat.returncode == 0:
-            dire(f"✅ Enregistré dans Claude Code (serveur « {NOM_MCP} »)")
-        else:
-            dire(f"⚠️  Claude Code a refusé l'enregistrement : {resultat.stderr.strip()}")
+        existante = entree_claude(claude)
+        if existante is False:
+            dire(f"⚠️  Claude Code a déjà un serveur « {NOM_MCP} » qui n'est pas Goupil : je n'y touche pas.")
             claude = None
+        else:
+            if existante:   # ancienne entrée de Goupil (la 0.2 passait par HTTP)
+                claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
+            r = claude_cmd(claude, "add", "--scope", "user", NOM_MCP, "--", *commande)
+            if r.returncode == 0:
+                dire(f"✅ Enregistré dans Claude Code (serveur « {NOM_MCP} »)")
+            else:
+                dire(f"⚠️  Claude Code a refusé l'enregistrement : {r.stderr.strip()}")
+                claude = None
     if not claude:
         dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
-        dire("   claude mcp add --scope user " + NOM_MCP + " -- " + " ".join(commande_mcp()))
+        dire(f"   claude mcp add --scope user {NOM_MCP} -- " + " ".join(shlex.quote(m) for m in commande))
 
     # 4. Ton accord, dans Firefox
-    if lire_autorisation() and etat_hote(silencieux=True) == "ok":
-        dire("✅ Déjà autorisé dans Firefox.")
-    else:
-        dire("⏳ Dans Firefox, clique « Autoriser » dans la fenêtre Goupil qui va s'ouvrir")
-        dire("   (Firefox doit être ouvert ; si rien ne s'ouvre, redémarre Firefox).")
-        if not attendre_accord():
-            return 1
-        dire("✅ Autorisé.")
+    dire("⏳ Si une fenêtre Goupil s'ouvre dans Firefox, clique « Autoriser »")
+    dire("   (Firefox doit être ouvert ; si rien ne se passe, redémarre Firefox).")
+    accueil = attendre_accord()
+    if accueil is None:
+        return 1
+    dire("✅ Autorisé dans Firefox.")
+    if accueil.get("version") != VERSION:
+        dire(f"⚠️  Firefox fait encore tourner l'ancien pont ({accueil.get('version')}) :")
+        dire("   redémarre Firefox pour passer au nouveau.")
     dire("🦊 Terminé. Relance Claude Code (ou tape /mcp) : les outils Firefox apparaissent.")
     return 0
 
 
-def attendre_accord() -> bool:
+def attendre_accord() -> Optional[dict]:
+    """Attend que Firefox lance le pont, puis se présente (ce qui ouvre la
+    fenêtre « Autoriser » si besoin). Renvoie l'accueil du pont, ou None."""
     limite = time.monotonic() + DELAI_ATTENTE_HOTE
-    while not chemin_prise().exists():
+    while not prise_occupee(chemin_prise()):
         if time.monotonic() > limite:
             dire("❌ Firefox ne s'est pas manifesté. Ouvre Firefox (ou redémarre-le), puis relance")
             dire(f"   python3 {dossier_installation() / 'goupil.py'} installer")
-            return False
+            return None
         time.sleep(1)
     try:
-        s, _ = joindre_hote(DELAI_AUTORISATION + 10)
+        s, _, accueil = joindre_hote(DELAI_AUTORISATION + 10)
         s.close()
-        return True
+        return accueil
     except ErreurPilote as e:
         dire(f"❌ {e}")
-        return False
+        return None
 
 
-def etat_hote(silencieux: bool = False) -> str:
+def etat_hote() -> str:
     """« ok », « absent » (Firefox pas joignable) ou « refuse »."""
-    if not chemin_prise().exists():
-        return "absent"
     if not lire_autorisation():
-        return "refuse"   # pas d'autorisation : on ne déclenche pas de fenêtre ici
+        # Pas d'autorisation : on ne déclenche pas de fenêtre depuis un diagnostic
+        return "refuse" if prise_occupee(chemin_prise()) else "absent"
     try:
-        s, _ = joindre_hote(5)
+        s, _, _ = joindre_hote(5)
         s.close()
         return "ok"
+    except FirefoxAbsent:
+        return "absent"
     except ErreurPilote:
         return "refuse"
 
 
 def etat() -> int:
-    script = dossier_installation() / "goupil.py"
     print(f"Goupil {VERSION}")
-    print(("✅" if script.exists() else "❌") + f" Pont installé : {script}")
-    declares = [d / f"{NOM_HOTE}.json" for d in dossiers_hotes_firefox()]
-    for m in declares:
-        print(("✅" if m.exists() else "❌") + f" Déclaré à Firefox : {m}")
+    script = dossier_installation() / "goupil.py"
+    if script.exists():
+        print(f"✅ Pont installé : {script}")
+        for m in (d / f"{NOM_HOTE}.json" for d in dossiers_hotes_firefox()):
+            print(("✅" if m.exists() else "❌") + f" Déclaré à Firefox : {m}")
+    else:
+        # Pont fourni par un paquet (NixOS…) : c'est le paquet qui le déclare à Firefox
+        print(f"ℹ️  Pont lancé depuis {Path(__file__).resolve()} (pas d'installation dans {script.parent})")
     claude = trouver_claude()
     if claude:
-        r = subprocess.run([claude, "mcp", "get", NOM_MCP], stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, text=True)
-        print(("✅" if r.returncode == 0 else "❌") + f" Enregistré dans Claude Code (« {NOM_MCP} »)")
+        entree = entree_claude(claude)
+        print({True: "✅ Enregistré dans Claude Code", None: "❌ Pas enregistré dans Claude Code",
+               False: "⚠️  Le serveur « firefox » de Claude Code n'est pas Goupil"}[entree] + f" (« {NOM_MCP} »)")
     else:
         print("ℹ️  Claude Code introuvable (commande « claude »)")
     print(("✅" if lire_autorisation() else "❌") + " Autorisé dans Firefox")
@@ -956,18 +1054,34 @@ def etat() -> int:
     return 0 if hote == "ok" else 1
 
 
+def retirer_dossier_vide(dossier: Path) -> None:
+    try:
+        dossier.rmdir()   # n'efface QUE s'il est vide
+        dire(f"🗑️  Retiré (vide) : {dossier}")
+    except OSError:
+        pass
+
+
 def desinstaller() -> int:
     for d in dossiers_hotes_firefox():
-        m = d / f"{NOM_HOTE}.json"
-        if m.exists():
-            m.unlink()
-            dire(f"🗑️  Retiré : {m}")
+        for nom in (f"{NOM_HOTE}.json", f"{NOM_HOTE}.json.tmp"):
+            if (d / nom).exists():
+                (d / nom).unlink()
+                dire(f"🗑️  Retiré : {d / nom}")
+        retirer_dossier_vide(d)
+        retirer_dossier_vide(d.parent)   # ~/.mozilla ou ~/.config/mozilla, s'ils sont vides
     claude = trouver_claude()
-    if claude:
-        subprocess.run([claude, "mcp", "remove", "--scope", "user", NOM_MCP],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        dire(f"🗑️  Retiré de Claude Code (« {NOM_MCP} »)")
+    if claude and entree_claude(claude):
+        r = claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
+        dire(f"🗑️  Retiré de Claude Code (« {NOM_MCP} »)" if r.returncode == 0
+             else f"⚠️  Claude Code n'a pas pu retirer « {NOM_MCP} » : {r.stderr.strip()}")
     revoquer_autorisation()
+    for reste in ("autorisation.tmp",):
+        try:
+            (fichier_autorisation().parent / reste).unlink()
+        except FileNotFoundError:
+            pass
+    retirer_dossier_vide(fichier_autorisation().parent)
     dossier = dossier_installation()
     if dossier.is_dir():
         shutil.rmtree(dossier)

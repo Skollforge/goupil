@@ -65,18 +65,22 @@ function connecter() {
   port.onMessage.addListener((message) => recevoir(port, message));
   port.onDisconnect.addListener(() => {
     if (hote === port) hote = null;
+    // Pont pas installé : Firefox n'a rien lancé, réessayer souvent ne coûte
+    // rien. Pont installé mais qui s'arrête aussitôt (Python disparu…) :
+    // on espace les essais jusqu'à 5 min, pour ne pas relancer Python sans fin.
+    const pasInstalle = /No such native application/i.test(String(port.error && port.error.message));
     connecte = false;
     occupe = false;
     majBadge();
-    planifierReconnexion();
+    planifierReconnexion(pasInstalle ? 10000 : 300000);
   });
 }
 
-function planifierReconnexion() {
+function planifierReconnexion(delaiMax = 10000) {
   if (enPause) return;
   clearTimeout(minuteurReconnexion);
   minuteurReconnexion = setTimeout(connecter, delaiReconnexion);
-  delaiReconnexion = Math.min(delaiReconnexion * 2, 10000); // 2 s, 4 s… 10 s max
+  delaiReconnexion = Math.min(delaiReconnexion * 2, delaiMax); // 2 s, 4 s, 8 s… jusqu'au maximum
 }
 
 function deconnecter() {
@@ -220,15 +224,27 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
 // ---------------------------------------------------------------------------
 //  Sites interdits : Goupil n'y lit rien et n'y fait rien
 // ---------------------------------------------------------------------------
+// Un nom de domaine sous sa forme canonique : minuscules, punycode pour les
+// accents (bänk.de → xn--bnk-sna.de), sans port ni point final. Appliqué des
+// deux côtés, sinon « mabanque.fr. » ou « MaBanque.fr:443 » passeraient.
+function hoteCanonique(texte) {
+  try {
+    return new URL("https://" + texte).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return "";
+  }
+}
+
 function normaliserSites(liste) {
   return (Array.isArray(liste) ? liste : [])
-    .map((s) => String(s).trim().toLowerCase().replace(/^\*\./, "").replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
+    .map((s) => String(s).trim().replace(/^\*\./, "").replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, ""))
+    .map(hoteCanonique)
     .filter(Boolean);
 }
 
 function siteInterdit(url) {
   let hote;
-  try { hote = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  try { hote = new URL(url).hostname.toLowerCase().replace(/\.$/, ""); } catch { return false; }
   return sitesInterdits.some((d) => hote === d || hote.endsWith("." + d));
 }
 
@@ -333,7 +349,7 @@ function decrireOnglet(t) {
     try { hote = new URL(t.url).hostname; } catch {}
     return `[site interdit] ${hote}`;
   }
-  return `"${t.title || ""}" — ${t.url}`;
+  return `"${t.title || ""}" — ${masquerUrl(t.url)}`;
 }
 
 function decrireOnglets(onglets) {
@@ -354,6 +370,15 @@ async function creerFenetreGroupe() {
 //  Dialogue avec content.js (cadre principal de la page)
 // ---------------------------------------------------------------------------
 async function versPage(tabId, message) {
+  const reponse = await envoyerAPage(tabId, message);
+  // La page a pu partir vers un site interdit entre la vérification de
+  // l'onglet et la réponse : dans ce cas, on jette la réponse
+  const onglet = await browser.tabs.get(tabId);
+  if (siteInterdit(onglet.url)) throw new Error(MESSAGE_INTERDIT);
+  return reponse;
+}
+
+async function envoyerAPage(tabId, message) {
   try {
     return await browser.tabs.sendMessage(tabId, message, { frameId: 0 });
   } catch (e) {
@@ -365,7 +390,7 @@ async function versPage(tabId, message) {
     await browser.tabs.executeScript(tabId, { file: "content.js", frameId: 0, runAt: "document_idle" });
   } catch {
     const onglet = await browser.tabs.get(tabId);
-    throw new Error(`Cette page n'est pas accessible aux extensions (${onglet.url}) : ` +
+    throw new Error(`Cette page n'est pas accessible aux extensions (${masquerUrl(onglet.url)}) : ` +
       "pages about:, addons.mozilla.org, visionneuse PDF… Naviguer vers une page web normale.");
   }
   return browser.tabs.sendMessage(tabId, message, { frameId: 0 });
@@ -481,12 +506,26 @@ const reseau = new Map(); // tabId → { hote, requetes: [] }
 const RESEAU_MAX = 300;
 
 // Masque les secrets visibles dans une URL (identifiants, jetons…)
+// Masque les secrets visibles dans une adresse (jetons de connexion, codes
+// OAuth, liens magiques…), dans la requête ET dans le fragment (#…), avant
+// qu'elle soit montrée à Claude
+const PARAM_SECRET = /token|key|auth|pass|secret|sig|session|code|jwt|bearer|cred|sid|ticket|otp|nonce|state|email/i;
+
+function masquerParametres(params) {
+  for (const cle of [...params.keys()]) {
+    if (PARAM_SECRET.test(cle)) params.set(cle, "REDACTED");
+  }
+}
+
 function masquerUrl(brute) {
   try {
     const url = new URL(brute);
     if (url.username || url.password) { url.username = "REDACTED"; url.password = ""; }
-    for (const cle of [...url.searchParams.keys()]) {
-      if (/token|key|auth|pass|secret|sig|session|code|jwt|bearer|cred/i.test(cle)) url.searchParams.set(cle, "REDACTED");
+    masquerParametres(url.searchParams);
+    if (url.hash.includes("=")) {
+      const fragment = new URLSearchParams(url.hash.slice(1));
+      masquerParametres(fragment);
+      url.hash = fragment.toString();
     }
     return url.href;
   } catch {
@@ -495,17 +534,21 @@ function masquerUrl(brute) {
 }
 
 function noterRequete(details, erreur) {
-  if (details.tabId < 0 || siteInterdit(details.url)) return;
+  if (details.tabId < 0) return;
   let entree = reseau.get(details.tabId);
   if (details.type === "main_frame") {
     let hote = "";
     try { hote = new URL(details.url).host; } catch {}
-    // Changement de domaine : on repart de zéro
-    if (!entree || entree.hote !== hote) {
-      entree = { hote, requetes: [] };
+    // Changement de domaine : on repart de zéro. Une page de site interdit
+    // marque l'onglet : rien de ce qu'elle charge (même chez des tiers)
+    // n'est noté, jusqu'à la prochaine page autorisée.
+    if (!entree || entree.hote !== hote || entree.interdit) {
+      entree = { hote, interdit: siteInterdit(details.url), requetes: [] };
       reseau.set(details.tabId, entree);
     }
   }
+  if ((entree && entree.interdit) || siteInterdit(details.url) ||
+      siteInterdit(details.documentUrl || details.originUrl || "")) return;
   if (!entree) {
     entree = { hote: "", requetes: [] };
     reseau.set(details.tabId, entree);
@@ -590,7 +633,7 @@ const ACTIONS = {
     if (siteInterdit((await browser.tabs.get(tabId)).url)) throw new Error(MESSAGE_INTERDIT);
     const onglet = await browser.tabs.get(tabId);
     const ajout = sansOnglet ? "\n\n" + decrireOnglets(await ongletsDuGroupe()) : "";
-    return `Onglet ${tabId} : "${onglet.title || ""}" — ${onglet.url}${ajout}`;
+    return `Onglet ${tabId} : "${onglet.title || ""}" — ${masquerUrl(onglet.url)}${ajout}`;
   },
 
   async computer(params) {

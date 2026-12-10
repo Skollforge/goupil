@@ -21,20 +21,48 @@
   //  Journal de la console
   // ---------------------------------------------------------------------------
   const consoleJournal = [];
-  const CONSOLE_MAX = 1000;
+  const CONSOLE_MAX = 300;
+  let consoleCoupee = false;   // site interdit : on ne note rien du tout
+
+  // Sur un site interdit, Goupil ne garde même pas la console en mémoire
+  browser.storage.local.get("sitesInterdits").then(({ sitesInterdits }) => {
+    const hote = location.hostname.toLowerCase().replace(/\.$/, "");
+    const liste = (sitesInterdits || []).map((d) => String(d).toLowerCase().replace(/\.$/, ""));
+    if (liste.some((d) => hote === d || hote.endsWith("." + d))) {
+      consoleCoupee = true;
+      consoleJournal.length = 0;
+    }
+  }, () => {});
+
+  // Aperçu BORNÉ d'une valeur : jamais d'objet sérialisé en entier (une page
+  // qui logue un gros état à chaque image ne doit pas ramer à cause de nous)
+  function apercu(v, profondeur = 0) {
+    if (v === null || typeof v !== "object") {
+      return typeof v === "string" ? JSON.stringify(v.slice(0, 200)) : String(v);
+    }
+    if (profondeur >= 2) return Array.isArray(v) ? "[…]" : "{…}";
+    if (Array.isArray(v)) {
+      const elements = v.slice(0, 10).map((x) => apercu(x, profondeur + 1));
+      return `[${elements.join(", ")}${v.length > 10 ? `, … (${v.length})` : ""}]`;
+    }
+    const cles = Object.keys(v);
+    const paires = cles.slice(0, 10).map((k) => `${k}: ${apercu(v[k], profondeur + 1)}`);
+    return `{${paires.join(", ")}${cles.length > 10 ? ", …" : ""}}`;
+  }
 
   function formaterValeur(v) {
     try {
-      if (typeof v === "string") return v;
+      if (typeof v === "string") return v.slice(0, 2000);
       if (v instanceof Error || (v && typeof v.message === "string" && typeof v.stack === "string")) return `${v.name || "Error"}: ${v.message}`;
-      if (v && typeof v === "object") return JSON.stringify(v).slice(0, 2000);
+      if (v && typeof v === "object") return apercu(v).slice(0, 2000);
       return String(v);
     } catch {
-      try { return String(v); } catch { return "[valeur illisible]"; }
+      return "[valeur illisible]";
     }
   }
 
   function noterConsole(niveau, valeurs) {
+    if (consoleCoupee) return;
     consoleJournal.push({ niveau, texte: valeurs.map(formaterValeur).join(" ").slice(0, 5000), t: Date.now() });
     if (consoleJournal.length > CONSOLE_MAX) consoleJournal.shift();
   }
@@ -356,8 +384,10 @@
       mode: "all",
       profondeurMax: 1000,
       surElement(el, role, nom, ligne) {
+        // Jamais la valeur d'un champ secret : sinon « find » permettrait de
+        // deviner un mot de passe pré-rempli, lettre après lettre
         const extra = [el.id, el.getAttribute("name"), el.getAttribute("placeholder"), el.getAttribute("title"),
-          el.getAttribute("type"), el.value, el.getAttribute("href"), el.getAttribute("data-testid")]
+          el.getAttribute("type"), estMotDePasse(el) ? "" : el.value, el.getAttribute("href"), el.getAttribute("data-testid")]
           .filter((v) => typeof v === "string").join(" ");
         const principal = sansAccents(`${nom} ${extra}`);
         const secondaire = sansAccents(typeof el.className === "string" ? el.className : "");
@@ -717,8 +747,19 @@
   const REFUS_MOT_DE_PASSE = "Goupil n'écrit jamais dans un champ de mot de passe : " +
     "demander à l'utilisateur de le remplir lui-même.";
 
+  // Champ secret : type password, ou champ déclaré comme mot de passe
+  // (autocomplete) ou masqué par CSS
   function estMotDePasse(el) {
-    return !!el && el.tagName === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "password";
+    if (!el || el.tagName !== "INPUT") return false;
+    if ((el.getAttribute("type") || "").toLowerCase() === "password") return true;
+    const auto = (el.getAttribute("autocomplete") || "").toLowerCase();
+    if (/(current|new)-password|one-time-code/.test(auto)) return true;
+    try {
+      const masque = getComputedStyle(el).getPropertyValue("-webkit-text-security");
+      return !!masque && masque !== "none";
+    } catch {
+      return false;
+    }
   }
 
   function touches(message) {
