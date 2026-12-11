@@ -116,8 +116,9 @@ def empreinte():
     texte = (ICI / "extension" / "empreinte.js").read_text()
     verifier("empreinte.js à jour (sinon : outils/empreinte.sh)", attendue in texte, attendue)
     version = re.search(r'^VERSION = "(.*)"$', PONT.read_text(), re.M).group(1)
-    manifeste = json.loads((ICI / "extension" / "manifest.json").read_text())
-    verifier("même version pour le pont et l'extension", manifeste["version"] == version)
+    # L'extension peut avancer seule (correctif sans toucher au pont) : ce qui
+    # compte, c'est que l'empreinte annonce la version du pont livré.
+    verifier("empreinte.js annonce la version du pont", f'version: "{version}"' in texte, version)
 
 
 def outils():

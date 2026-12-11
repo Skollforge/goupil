@@ -161,7 +161,7 @@ async function afficherEtat() {
   const [texte, ok] = e.enPause ? [T.etatPause, false]
     : !e.connecte ? [T.etatOff, false]
       : e.occupe ? [T.etatOccupe, false]
-        : e.versionPont !== e.version ? [T.etatMaj, false]
+        : e.versionPont !== e.versionPontAttendue ? [T.etatMaj, false]
           : [T.etatOn, true];
   $("etat").textContent = texte;
   $("etat").className = "etat " + (ok ? "ok" : "ko");

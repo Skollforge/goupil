@@ -18,7 +18,7 @@ let
   } (builtins.readFile ./pont/goupil.py);
 in
 {
-  pont = pkgs.runCommand "goupil-${(builtins.fromJSON (builtins.readFile ./extension/manifest.json)).version}" { } ''
+  pont = pkgs.runCommand "goupil-${(builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.version}" { } ''
     mkdir -p $out/bin $out/lib/mozilla/native-messaging-hosts
     ln -s ${commande}/bin/goupil $out/bin/goupil
     # Firefox lance ce lanceur ; « hote » choisit le rôle du pont

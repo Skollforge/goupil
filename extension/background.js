@@ -39,6 +39,8 @@ let minuteurReconnexion = null;
 let sitesInterdits = [];      // domaines où Goupil refuse d'agir
 
 const VERSION = browser.runtime.getManifest().version;
+// Version du pont attendue (empreinte.js) : l'extension peut avancer sans que le pont change
+const VERSION_PONT = GOUPIL_PY.version;
 
 function majBadge() {
   const [texte, couleur, titre] = enPause
@@ -47,7 +49,7 @@ function majBadge() {
       ? ["OFF", "#9e9e9e", "Goupil : pas encore relié à Claude (voir les options de l'extension)"]
       : occupe
         ? ["2×", "#c62828", "Goupil : un autre Firefox utilise déjà le pont"]
-        : versionPont !== VERSION
+        : versionPont !== VERSION_PONT
           ? ["MAJ", "#e65100", "Goupil : le pont doit être mis à jour (voir les options)"]
           : ["ON", "#2e7d32", "Goupil : prêt pour Claude (clic pour mettre en pause)"];
   browser.browserAction.setBadgeText({ text: texte });
@@ -202,7 +204,7 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
   if (!page.startsWith(browser.runtime.getURL(""))) return undefined;
 
   if (message.type === "etat") {
-    return Promise.resolve({ connecte, enPause, occupe, versionPont, version: VERSION });
+    return Promise.resolve({ connecte, enPause, occupe, versionPont, version: VERSION, versionPontAttendue: VERSION_PONT });
   }
   if (message.type === "reponseAccord" && page === browser.runtime.getURL("autoriser.html")) {
     if (accordEnCours) accordEnCours.conclure(message.accepte === true);
