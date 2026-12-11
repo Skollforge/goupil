@@ -48,7 +48,7 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 
 | Plateforme | État |
 |---|---|
-| **Linux** + Claude Code | ✅ fonctionne (Firefox classique, Snap d'Ubuntu) |
+| **Linux** + Claude Code | ✅ fonctionne (Firefox classique) · Firefox en Snap et Flatpak : prévus dans la conception, pas encore testés |
 | Firefox en Flatpak | ⚠️ pas encore testé (Firefox 157+ et `xdg-native-messaging-proxy` requis) |
 | Claude Desktop | ⏳ prévu (bundle `.mcpb`) |
 | Windows, macOS | ⏳ prévus, pas encore pris en charge |

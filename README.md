@@ -48,7 +48,7 @@ The tools have the **same names and parameters** as those of the official
 
 | Platform | State |
 |---|---|
-| **Linux** + Claude Code | ✅ works (regular Firefox, Ubuntu's Snap) |
+| **Linux** + Claude Code | ✅ works (regular Firefox) · Snap and Flatpak Firefox: supported by design, not yet tested |
 | Firefox as a Flatpak | ⚠️ not tested yet (Firefox 157+ and `xdg-native-messaging-proxy` required) |
 | Claude Desktop | ⏳ planned (`.mcpb` bundle) |
 | Windows, macOS | ⏳ planned, not supported yet |
