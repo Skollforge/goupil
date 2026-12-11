@@ -29,7 +29,8 @@ RACINE = Path(__file__).resolve().parent.parent
 MAISON = Path(tempfile.mkdtemp(prefix="goupil-installation-"))
 atexit.register(shutil.rmtree, MAISON, True)
 os.environ.update(HOME=str(MAISON), XDG_CONFIG_HOME=str(MAISON / ".config"),
-                  XDG_DATA_HOME=str(MAISON / ".local/share"), PATH="/nonexistent")
+                  XDG_DATA_HOME=str(MAISON / ".local/share"), PATH="/nonexistent",
+                  XDG_DATA_DIRS=str(MAISON / "usr/share"))
 spec = importlib.util.spec_from_file_location("goupil", RACINE / "pont" / "goupil.py")
 g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
@@ -175,6 +176,15 @@ verifier("Claude Code : entrée reconnue d'après Command/Args (lanceur, NixOS, 
 verifier("jamais une CLI rangée sous ~/.var/app (appli piège)", g.trouver_claude() is None, g.trouver_claude())
 installe = MAISON / ".config/Claude"
 (installe / "config.json").write_text("{}")
+(installe / "claude-code/2.1.1/abc").mkdir(parents=True)
+(installe / "claude-code/2.1.1/abc/claude").write_text("#!/bin/sh\n")
+(installe / "claude-code/2.1.1/abc/claude").chmod(0o755)
+(MAISON / ".local/share/flatpak/exports/share/applications").mkdir(parents=True)
+(MAISON / ".local/share/flatpak/exports/share/applications/claude-desktop.desktop").write_text("")
+verifier("reste d'un ancien Claude Desktop (appli désinstallée) : ignoré",
+         g.trouver_claude() is None and [c for _, c in g.configs_mcp()] == [cfg], g.configs_mcp())
+(MAISON / "usr/share/applications").mkdir(parents=True)
+(MAISON / "usr/share/applications/claude-desktop.desktop").write_text("[Desktop Entry]\n")
 for version in ("2.1.99", "2.1.335", "2.1.4"):
     c = installe / "claude-code" / version / "abc" / "claude"
     c.parent.mkdir(parents=True)
@@ -182,6 +192,8 @@ for version in ("2.1.99", "2.1.335", "2.1.4"):
     c.chmod(0o755)
 verifier("CLI embarquée par Claude Desktop installé : la plus récente",
          g.trouver_claude() == str(installe / "claude-code/2.1.335/abc/claude"), g.trouver_claude())
+verifier("Claude Desktop installé : sa config est tenue à jour",
+         installe / "claude_desktop_config.json" in [c for _, c in g.configs_mcp()], g.configs_mcp())
 
 # --- Lanceur -------------------------------------------------------------------
 texte = g.lanceur_mcp("/usr/bin/python3", Path("/home/a b/goupil.py"))

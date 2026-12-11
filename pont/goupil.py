@@ -1853,11 +1853,37 @@ def sans_lien(chemin: Path, depuis: Path) -> bool:
     return True
 
 
+def claude_desktop_installe() -> bool:
+    """Claude Desktop est-il installé hors Flatpak (paquet, AppImage
+    intégrée) ? Son programme dans le PATH, ou son raccourci de menu. Sans
+    ça, ~/.config/Claude n'est que le reste d'une ancienne installation
+    (passée au Flatpak, par exemple) : on n'y touche pas."""
+    if shutil.which("claude-desktop"):
+        return True
+    dossiers = [dossier_xdg("XDG_DATA_HOME", ".local/share")]
+    dossiers += [Path(d) for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if d]
+    for d in dossiers:
+        if "flatpak" in d.parts:   # raccourcis exportés par les Flatpak : comptés à part
+            continue
+        try:
+            raccourcis = list((d / "applications").glob("*.desktop"))
+        except OSError:
+            continue
+        for r in raccourcis:
+            nom = r.stem.lower().replace("_", "-")
+            if r.stem not in IDS_CLAUDE_DESKTOP_FLATPAK and ("claude-desktop" in nom or nom == "claude"):
+                return True
+    return False
+
+
 def dossiers_claude_desktop(flatpak: bool = True) -> list[Path]:
     """Les dossiers de Claude Desktop : appli installée (~/.config/Claude) et,
     si « flatpak », les applis Flatpak connues. Seulement ceux où Claude
-    Desktop a déjà tourné (config.json présent)."""
-    bases = [dossier_xdg("XDG_CONFIG_HOME", ".config") / "Claude", Path.home() / ".config" / "Claude"]
+    Desktop a déjà tourné (config.json présent) et, hors Flatpak, seulement
+    si l'appli est encore installée."""
+    bases = []
+    if claude_desktop_installe():
+        bases += [dossier_xdg("XDG_CONFIG_HOME", ".config") / "Claude", Path.home() / ".config" / "Claude"]
     if flatpak:
         app = Path.home() / ".var" / "app"
         bases += [app / i / "config" / "Claude" for i in IDS_CLAUDE_DESKTOP_FLATPAK
@@ -2228,19 +2254,22 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
         elif effacer_refus_portail(appli):
             dire(f"ℹ️  Refus du système pour {appli} effacé, à ta demande. Redémarre Firefox maintenant :")
             dire("   la question reviendra tout de suite (sinon, Firefox peut attendre quelques minutes).")
-    if firefox_snap():
-        dire("⏳ Firefox Snap : une fenêtre du SYSTÈME (pas de Firefox) va demander si Firefox peut")
-        dire("   lancer « goupil ». Clique « Autoriser » à la souris (la touche Entrée refuse).")
-    dire("⏳ Puis une fenêtre Goupil s'ouvre dans Firefox : clique « Autoriser »")
-    dire("   (Firefox doit être ouvert ; si rien ne se passe, redémarre Firefox).")
     # Goupil seulement dans des Firefox enfermés (Flatpak) : ils ne lanceront
-    # pas le pont, inutile d'attendre
+    # pas le pont, inutile d'attendre ni d'annoncer une fenêtre « Autoriser »
     avec_goupil = [v for v, avec in variantes_trouvees() if avec]
     enfermes = bool(avec_goupil) and all(v.get("confine") for v in avec_goupil)
+    if not enfermes:
+        if firefox_snap():
+            dire("⏳ Firefox Snap : une fenêtre du SYSTÈME (pas de Firefox) va demander si Firefox peut")
+            dire("   lancer « goupil ». Clique « Autoriser » à la souris (la touche Entrée refuse).")
+        dire("⏳ Puis une fenêtre Goupil s'ouvre dans Firefox : clique « Autoriser »")
+        dire("   (Firefox doit être ouvert ; si rien ne se passe, redémarre Firefox).")
     accueil = attendre_accord(0 if enfermes else DELAI_ATTENTE_HOTE)
     if accueil is None:
         return 1
-    if accueil.get("boucle"):
+    if accueil.get("boucle") and enfermes:
+        dire("ℹ️  Goupil passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
+    elif accueil.get("boucle"):
         dire("ℹ️  Firefox n'a pas lancé le pont lui-même (Firefox en Flatpak, Snap dont le système a")
         dire("   refusé ou pas encore autorisé le lancement, ou Firefox fermé). Pas grave : Goupil")
         dire("   passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
