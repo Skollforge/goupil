@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "commit": "51033ce5ff5325c03ea485ca2fef8bb523f77941",
-  "empreinte": "081e1f2a7c65459671686ccd1f2dc016b997bbfeb4f9f9ffb261c9782a14bc9f",
+  "commit": "a3e5710a73032e59a7bcab4dcef670d4270747dc",
+  "empreinte": "7731dd50c83d520b77213d5b157560c1bfb253d0e4024ee906932766ac22ac67",
   "date": "2026-12-11",
   "niveau": "complet",
   "version": "v0.4.0",
@@ -24,7 +24,7 @@
   "trouves": {
     "critique": 4,
     "important": 3,
-    "mineur": 18,
+    "mineur": 19,
     "suggestion": 5
   },
   "ouverts": {
@@ -55,7 +55,7 @@
     "trouves": {
       "critique": 4,
       "important": 3,
-      "mineur": 18,
+      "mineur": 19,
       "suggestion": 5
     },
     "ouverts": {
