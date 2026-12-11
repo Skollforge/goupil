@@ -2267,12 +2267,13 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
     accueil = attendre_accord(0 if enfermes else DELAI_ATTENTE_HOTE)
     if accueil is None:
         return 1
-    if accueil.get("boucle") and enfermes:
-        dire("ℹ️  Goupil passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
-    elif accueil.get("boucle"):
-        dire("ℹ️  Firefox n'a pas lancé le pont lui-même (Firefox en Flatpak, Snap dont le système a")
-        dire("   refusé ou pas encore autorisé le lancement, ou Firefox fermé). Pas grave : Goupil")
-        dire("   passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
+    if accueil.get("boucle"):
+        if enfermes:
+            dire("ℹ️  Goupil passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
+        else:
+            dire("ℹ️  Firefox n'a pas lancé le pont lui-même (Firefox en Flatpak, Snap dont le système a")
+            dire("   refusé ou pas encore autorisé le lancement, ou Firefox fermé). Pas grave : Goupil")
+            dire("   passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
         dire("🦊 Terminé. Relance Claude (ou tape /mcp), Firefox ouvert, puis demande une action")
         dire("   Firefox : la première fois, Claude te donne un code à taper dans une fenêtre de")
         dire("   Firefox, qui t'en donne un autre à lui transmettre.")

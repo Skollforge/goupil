@@ -195,6 +195,26 @@ verifier("CLI embarquée par Claude Desktop installé : la plus récente",
 verifier("Claude Desktop installé : sa config est tenue à jour",
          installe / "claude_desktop_config.json" in [c for _, c in g.configs_mcp()], g.configs_mcp())
 
+# --- Installeur entier ---------------------------------------------------------
+def installer_et_lire():
+    messages = []
+    g.dire = lambda *m: messages.append(" ".join(map(str, m)))
+    code = g.installer(True)
+    g.dire = lambda *m: None
+    return code, "\n".join(messages)
+
+
+g.attendre_accord = lambda delai=0: {"boucle": True}
+code, texte_install = installer_et_lire()
+verifier("installeur, Waterfox natif avec Goupil : fenêtre « Autoriser » annoncée",
+         code == 0 and "clique « Autoriser »" in texte_install, texte_install[-300:])
+(MAISON / ".waterfox").rename(MAISON / ".waterfox-cache")
+code, texte_install = installer_et_lire()
+verifier("installeur, Goupil seulement dans Firefox Flatpak : boucle, ni « Autoriser » ni « Autorisé »",
+         code == 0 and "boucle locale" in texte_install and "Autoris" not in texte_install
+         and texte_install.rstrip().endswith("à lui transmettre."), texte_install[-400:])
+(MAISON / ".waterfox-cache").rename(MAISON / ".waterfox")
+
 # --- Lanceur -------------------------------------------------------------------
 texte = g.lanceur_mcp("/usr/bin/python3", Path("/home/a b/goupil.py"))
 verifier("lanceur : chemin protégé", "'/home/a b/goupil.py' mcp" in texte and "flatpak-spawn --host --watch-bus" in texte)
