@@ -2254,7 +2254,9 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
         dire(f"ℹ️  {variante} : il ne peut pas lancer le pont lui-même, il passera par la boucle locale.")
 
     # 3. Enregistrement dans chaque client Claude (même lanceur pour tous)
-    enregistrer_dans_claude(str(lanceur_claude), sans_claude)
+    claude_trouve = enregistrer_dans_claude(str(lanceur_claude), sans_claude)
+    relance = ("Relance Claude (ou tape /mcp)" if claude_trouve
+               else "Enregistre Goupil dans Claude (voir plus haut), puis lance Claude")
 
     # 4. Ton accord, dans Firefox
     refus = refus_portail() if firefox_snap() else []
@@ -2276,7 +2278,7 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
         if firefox_snap():
             dire("⏳ Firefox Snap : une fenêtre du SYSTÈME (pas de Firefox) va demander si Firefox peut")
             dire("   lancer « goupil ». Clique « Autoriser » à la souris (la touche Entrée refuse).")
-        dire("⏳ Puis une fenêtre Goupil s'ouvre dans Firefox : clique « Autoriser »")
+        dire(("⏳ Puis une" if firefox_snap() else "⏳ Une") + " fenêtre Goupil s'ouvre dans Firefox : clique « Autoriser »")
         dire("   (Firefox doit être ouvert ; si rien ne se passe, redémarre Firefox).")
     accueil = attendre_accord(0 if enfermes else DELAI_ATTENTE_HOTE)
     if accueil is None:
@@ -2288,7 +2290,7 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
             dire("ℹ️  Firefox n'a pas lancé le pont lui-même (Firefox en Flatpak, Snap dont le système a")
             dire("   refusé ou pas encore autorisé le lancement, ou Firefox fermé). Pas grave : Goupil")
             dire("   passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
-        dire("🦊 Terminé. Relance Claude (ou tape /mcp), Firefox ouvert, puis demande une action")
+        dire(f"🦊 Terminé. {relance}, Firefox ouvert, puis demande une action")
         dire("   Firefox : la première fois, Claude te donne un code à taper dans une fenêtre de")
         dire("   Firefox, qui t'en donne un autre à lui transmettre.")
         return 0
@@ -2296,11 +2298,11 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
     if accueil.get("version") != VERSION:
         dire(f"⚠️  Firefox fait encore tourner l'ancien pont ({accueil.get('version')}) :")
         dire("   redémarre Firefox pour passer au nouveau.")
-    dire("🦊 Terminé. Relance Claude (ou tape /mcp) : les outils Firefox apparaissent.")
+    dire(f"🦊 Terminé. {relance} : les outils Firefox apparaissent.")
     return 0
 
 
-def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> None:
+def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
     """Le serveur « firefox » dans chaque client Claude trouvé. Claude Code
     (CLI et onglet Code de Claude Desktop : ~/.claude.json) par sa propre
     commande « claude mcp add », ou à la main si elle est introuvable ; la
@@ -2308,8 +2310,9 @@ def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> None:
     if sans_claude:
         dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
         dire(f"   claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
-        return
+        return True
     claude = trouver_claude()
+    trouve = bool(claude) or (Path.home() / ".claude.json").is_file()
     if claude:
         existante = entree_claude(claude)
         if existante is False:
@@ -2327,7 +2330,16 @@ def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> None:
         afficher_enregistrement("Claude Code", Path.home() / ".claude.json",
                                 enregistrer_json(Path.home() / ".claude.json", [lanceur], True), lanceur)
     for nom, chemin in configs_mcp():
+        trouve = True
         afficher_enregistrement(nom, chemin, enregistrer_json(chemin, [lanceur], False), lanceur)
+    if not trouve:
+        dire("⚠️  Aucun Claude trouvé ici (ni Claude Code, ni Claude Desktop). Une fois installé,")
+        dire("   enregistre Goupil (serveur MCP « stdio ») :")
+        dire(f"   claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
+        dire(f"   ou, dans claude_desktop_config.json : \"mcpServers\": {{\"{NOM_MCP}\": "
+             f"{{\"command\": {json.dumps(lanceur)}, \"args\": []}}}}")
+        dire("   puis relance l'installation : elle le fera pour toi.")
+    return trouve
 
 
 def afficher_enregistrement(nom: str, chemin: Path, resultat: str, lanceur: str) -> None:
@@ -2414,9 +2426,12 @@ def etat() -> int:
            "absent": "❌ Trajet direct : Firefox fermé, en Flatpak ou Snap, extension en pause, ou pont pas "
                      "encore déclaré (redémarrer Firefox)",
            "refuse": "❌ Trajet direct : Firefox joignable mais connexion pas autorisée (relancer « installer »)"}[hote])
-    print(("✅" if lire_cle_boucle() else "ℹ️ " if hote == "ok" else "❌")
-          + f" Appairé par la boucle locale ({court(fichier_cle_boucle())})"
-          + (" : inutile tant que le trajet direct marche" if hote == "ok" and not lire_cle_boucle() else ""))
+    if lire_cle_boucle():
+        print(f"✅ Appairé par la boucle locale ({court(fichier_cle_boucle())})")
+    elif hote == "ok":
+        print("ℹ️  Pas appairé par la boucle locale : inutile tant que le trajet direct marche")
+    else:
+        print("❌ Pas appairé par la boucle locale : la première action Firefox le proposera (deux codes)")
     boucle = etat_boucle()
     print({"pret": "✅ Boucle locale : Firefox branché et reconnu",
            "non-appaire": "⚠️  Boucle locale : Firefox branché mais pas appairé (demande une action Firefox à Claude)",

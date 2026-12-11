@@ -221,6 +221,18 @@ verifier("installeur, Goupil seulement dans Firefox Flatpak : boucle, ni « Auto
          code == 0 and "boucle locale" in texte_install and "Autoris" not in texte_install
          and texte_install.rstrip().endswith("à lui transmettre."), texte_install[-400:])
 (MAISON / ".waterfox-cache").rename(MAISON / ".waterfox")
+messages = []
+g.dire = lambda *m: messages.append(" ".join(map(str, m)))
+vrais = g.configs_mcp, g.trouver_claude
+g.configs_mcp, g.trouver_claude = (lambda: []), (lambda: None)
+os.replace(MAISON / ".claude.json", MAISON / ".claude.json.cache")
+trouve = g.enregistrer_dans_claude(lanceur, False)
+os.replace(MAISON / ".claude.json.cache", MAISON / ".claude.json")
+g.configs_mcp, g.trouver_claude = vrais
+g.dire = lambda *m: None
+verifier("aucun Claude installé : dit, avec la commande à taper",
+         not trouve and any("Aucun Claude" in m for m in messages)
+         and any("claude mcp add --scope user firefox" in m for m in messages), messages)
 
 # --- Lanceur -------------------------------------------------------------------
 texte = g.lanceur_mcp("/usr/bin/python3", Path("/home/a b/goupil.py"))

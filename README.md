@@ -50,6 +50,7 @@ The tools have the **same names and parameters** as those of the official
 |---|---|
 | **Linux** + Claude Code | ✅ works (regular Firefox) |
 | Firefox as a Snap (Ubuntu) | ✅ tested (Ubuntu 26.04, Firefox 162): direct route through the system, after one click on "Allow" in its window |
+| Firefox ESR (Debian) | ✅ tested (Debian 13, Firefox ESR 153): direct route |
 | Firefox as a Flatpak | ✅ works, through the local loopback (pairing by code, see below) |
 | LibreWolf, Floorp, Zen, Waterfox | ⚠️ supported (the bridge is declared to each one where Goupil is installed), not tested yet |
 | Claude Desktop (Linux, app or Flatpak) | ⚠️ registered automatically (chat and Code tab), not tested yet |

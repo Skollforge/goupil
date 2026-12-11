@@ -50,6 +50,7 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 |---|---|
 | **Linux** + Claude Code | ✅ fonctionne (Firefox classique) |
 | Firefox en Snap (Ubuntu) | ✅ testé (Ubuntu 26.04, Firefox 162) : trajet direct par le système, après un clic « Autoriser » dans sa fenêtre |
+| Firefox ESR (Debian) | ✅ testé (Debian 13, Firefox ESR 153) : trajet direct |
 | Firefox en Flatpak | ✅ fonctionne, par la boucle locale (appairage par code, voir plus bas) |
 | LibreWolf, Floorp, Zen, Waterfox | ⚠️ pris en charge (le pont est déclaré à chacune où Goupil est installé), pas encore testés |
 | Claude Desktop (Linux, appli ou Flatpak) | ⚠️ enregistré automatiquement (conversation et onglet Code), pas encore testé |
