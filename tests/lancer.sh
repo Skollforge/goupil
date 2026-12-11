@@ -77,7 +77,43 @@ fi
 echo "=== Protocole, prise privée et outils ==="
 python3 "$ICI/tests/essai.py" || STATUT=1
 
+echo "=== Boucle locale (pont seul, fausse extension) ==="
+python3 "$ICI/tests/boucle.py" | sed 's/^✅/OK   /; s/^❌/ÉCHEC/' || STATUT=1
+
+echo "=== Boucle locale avec Firefox (sans hôte natif, comme un Flatpak) ==="
+kill -- "-$FIREFOX" 2>/dev/null || true
+wait "$FIREFOX" 2>/dev/null || true
+# Nouvelle maison, sans déclaration d'hôte natif : Firefox ne peut pas lancer le pont
+export HOME="$TMP/maison2" XDG_CONFIG_HOME="$TMP/maison2/.config" XDG_DATA_HOME="$TMP/maison2/.local/share"
+export XDG_RUNTIME_DIR="$TMP/run2"
+mkdir -p "$HOME" && mkdir -m 700 "$XDG_RUNTIME_DIR"
+cp -r "$ICI/extension" "$TMP/extension2"
+# « Autoriser » cliqué d'office ; le code vu par Firefox part dans le journal
+# du petit serveur web (127.0.0.1:47701) pour être comparé à celui de Claude
+python3 -m http.server 47701 --bind 127.0.0.1 -d "$TMP/maison2" 2>"$TMP/codes.log" >/dev/null &
+PIDS+=($!)
+cat >>"$TMP/extension2/background.js" <<'FIN'
+
+// --- ajouté par tests/lancer.sh ---
+demanderAccord = async (code) => {
+  await fetch(`http://127.0.0.1:47701/code-${String(code).replace(" ", "-")}`).catch(() => {});
+  return true;
+};
+FIN
+setsid web-ext run --source-dir "$TMP/extension2" --firefox "$(command -v firefox)" \
+  --arg=-headless --no-reload --no-input --start-url about:blank >"$TMP/firefox2.log" 2>&1 &
+FIREFOX=$!
+python3 "$ICI/tests/boucle-firefox.py" >"$TMP/boucle.log" || STATUT=1
+grep -v '^CODE' "$TMP/boucle.log" || true
+CODE_CLAUDE="$(sed -n 's/^CODE \(.*\)$/\1/p' "$TMP/boucle.log" | tr ' ' '-')"
+if [ -n "$CODE_CLAUDE" ] && grep -q "GET /code-$CODE_CLAUDE " "$TMP/codes.log"; then
+  echo "OK    boucle : Firefox (WebCrypto) et Claude (Python) affichent le même code"
+else
+  echo "ÉCHEC boucle : codes différents entre Firefox et Claude"; STATUT=1
+fi
+
 if [ "$STATUT" -ne 0 ]; then
   echo "--- journal de Firefox (fin) ---"; tail -30 "$TMP/firefox.log"
+  [ -f "$TMP/firefox2.log" ] && { echo "--- Firefox 2 ---"; tail -30 "$TMP/firefox2.log"; }
 fi
 exit "$STATUT"
