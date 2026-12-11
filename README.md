@@ -49,7 +49,8 @@ The tools have the **same names and parameters** as those of the official
 | Platform | State |
 |---|---|
 | **Linux** + Claude Code | ✅ works (regular Firefox) |
-| Firefox as a Flatpak | ⚠️ not tested yet (Firefox 157+ and `xdg-native-messaging-proxy` required) |
+| Firefox as a Flatpak | ✅ works, through the local loopback (pairing by code, see below) |
+| Firefox as a Snap | ⚠️ should work the same way, not tested yet |
 | Claude Desktop | ⏳ planned (`.mcpb` bundle) |
 | Windows, macOS | ⏳ planned, not supported yet |
 | Firefox for Android | ❌ never: see below |
@@ -72,8 +73,14 @@ The tools have the **same names and parameters** as those of the official
 3. A small Goupil window opens in Firefox: click **"Allow"**. Restart
    Claude Code (or type `/mcp`). The icon's badge turns **ON**. 🦊
 
-That's it: no administrator password, no network port, no key to copy by
-hand. To see the prompt **before** copying it, expand "See the prompt
+That's it: no administrator password, no key to copy by hand.
+
+**Firefox as a Flatpak or a Snap?** It cannot start the bridge itself, so
+Goupil goes through the *local loopback* (127.0.0.1, reachable only from
+your own computer): Claude opens a door, the extension knocks on it. The
+first time, a Firefox window with an orange **"Firefox · Goupil"** banner
+shows a 6-digit code, and Claude shows its own: click **"Allow"** only if
+they are the same. To see the prompt **before** copying it, expand "See the prompt
 before copying it" in the options: it is three ordinary commands, which you
 can also [type yourself](#manual-install).
 
@@ -85,8 +92,10 @@ need to know, without jargon.
 **What is protected**
 
 - 🏠 **Everything stays at home.** Goupil talks to no server, not ours
-  (there isn't one), not anyone else's. It opens no network port: a hacker
-  on the Internet or on the café Wi-Fi has nothing to knock on.
+  (there isn't one), not anyone else's. Nothing listens on your network:
+  a hacker on the Internet or on the café Wi-Fi has nothing to knock on
+  (the local loopback, used for a Flatpak or Snap Firefox, is only
+  reachable from your own computer).
 - 🔑 **Nobody can pretend to be Goupil.** Firefox itself starts the bridge,
   and only for the Goupil extension. A fake program cannot slip in between.
 - ✋ **Nothing happens without your consent.** The first time a Claude
@@ -213,8 +222,19 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
 - **Private Unix socket.** The host opens `$XDG_RUNTIME_DIR/goupil/pont.sock`
   (folder `700`, socket `600`, in-memory folder wiped at logout).
   Fallback: `/tmp/goupil-<uid>/`, with an owner check.
-  **No TCP port.** A second Firefox (another profile) finds the socket
-  taken and says so (badge **2×**).
+  No TCP port on this path. A second Firefox (another profile) finds the
+  socket taken and says so (badge **2×**).
+- **Local loopback (fallback).** When Firefox cannot start the host
+  (Flatpak, Snap), the `goupil.py mcp` started by Claude listens on
+  `127.0.0.1:47610` (fallbacks 47611 to 47613; never `0.0.0.0`) and the
+  extension connects to it over WebSocket from its background page. A web
+  page is refused (`Origin` must be `moz-extension://`). First time: X25519
+  key exchange with a commitment (Claude commits to its key before seeing
+  Firefox's), a 6-digit code derived from both keys, shown in Claude and in
+  Firefox; the user compares. Then a shared secret (`~/.config/goupil/boucle`,
+  `600`, and the extension's storage): HMAC challenge-response both ways,
+  the secret never travels. A program squatting the port can impersonate
+  neither side; a man in the middle gets a different code.
 - **MCP over stdio.** Claude Code starts `goupil.py mcp`, a hand-written
   "stdio" MCP server (standard library only). It speaks **both
   generations** of the protocol: the modern one (2026-07-28, stateless,
@@ -235,14 +255,15 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
   it, and the tests check that it is up to date. It also carries the
   bridge version the extension expects; if the installed bridge has another
   version, the badge turns **MAJ** (update needed). The extension can move
-  on without the bridge changing (0.3.1 still uses bridge 0.3.0).
+  on without the bridge changing (0.3.1 used bridge 0.3.0).
 
 ## Security in detail
 
 | Threat | Defence |
 |---|---|
-| An attacker on the network (Internet, public Wi-Fi) | no open port, no server: nothing to attack |
-| A web page trying to reach the bridge | no HTTP port; a page has access neither to Unix sockets nor to native messaging |
+| An attacker on the network (Internet, public Wi-Fi) | nothing listens on the network: native messaging, or the local loopback 127.0.0.1 (unreachable from another machine) |
+| A local program on the loopback port (another app, a Flatpak app) | pairing by code (X25519) then mutual challenge-response: without the secret, it can neither give orders nor pose as Firefox |
+| A web page trying to reach the bridge | no HTTP service; loopback: `Origin` other than `moz-extension://` refused (403); a page has access neither to Unix sockets nor to native messaging |
 | A fake bridge pretending to be Goupil | Firefox only starts the declared program, and only for the id `goupil@skollforge.github.io` |
 | A fake `goupil.py` (hacked repository, tampered download) | SHA-256 fingerprint engraved in the Mozilla-signed extension, checked before launch; GPG-signed release |
 | Another Unix account, a container, a Flatpak app | socket in `$XDG_RUNTIME_DIR` (`700`): invisible to them, unless explicitly permitted |

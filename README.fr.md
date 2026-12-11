@@ -49,7 +49,8 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 | Plateforme | État |
 |---|---|
 | **Linux** + Claude Code | ✅ fonctionne (Firefox classique) |
-| Firefox en Flatpak | ⚠️ pas encore testé (Firefox 157+ et `xdg-native-messaging-proxy` requis) |
+| Firefox en Flatpak | ✅ fonctionne, par la boucle locale (appairage par code, voir plus bas) |
+| Firefox en Snap | ⚠️ devrait marcher de la même façon, pas encore testé |
 | Claude Desktop | ⏳ prévu (bundle `.mcpb`) |
 | Windows, macOS | ⏳ prévus, pas encore pris en charge |
 | Firefox pour Android | ❌ jamais : voir ci-dessous |
@@ -72,8 +73,14 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 3. Une petite fenêtre Goupil s'ouvre dans Firefox : clique **« Autoriser »**.
    Relance Claude Code (ou tape `/mcp`). Le badge de l'icône passe à **ON**. 🦊
 
-C'est tout : pas de mot de passe administrateur, pas de port réseau, pas de
-clé à recopier. Pour voir le prompt **avant** de le copier, déplie « Voir le
+C'est tout : pas de mot de passe administrateur, pas de clé à recopier.
+
+**Firefox en Flatpak ou en Snap ?** Il ne peut pas lancer le pont lui-même :
+Goupil passe alors par la *boucle locale* (127.0.0.1, joignable seulement
+depuis ton propre ordinateur). Claude ouvre une porte, l'extension vient y
+frapper. La première fois, une fenêtre de Firefox à bandeau orange
+**« Firefox · Goupil »** affiche un code à 6 chiffres, et Claude affiche le
+sien : clique **« Autoriser »** seulement s'ils sont identiques. Pour voir le prompt **avant** de le copier, déplie « Voir le
 prompt » dans les options : ce sont trois commandes ordinaires, que tu peux
 aussi [taper toi-même](#installation-manuelle).
 
@@ -85,9 +92,10 @@ qu'il faut savoir, sans jargon.
 **Ce qui est protégé**
 
 - 🏠 **Tout reste chez toi.** Goupil ne parle à aucun serveur, ni au nôtre
-  (il n'y en a pas), ni à celui de quelqu'un d'autre. Il n'ouvre aucun port
+  (il n'y en a pas), ni à celui de quelqu'un d'autre. Rien n'écoute sur ton
   réseau : un pirate sur Internet ou sur le Wi-Fi du café n'a rien à quoi
-  frapper.
+  frapper (la boucle locale, utilisée pour un Firefox en Flatpak ou en Snap,
+  n'est joignable que depuis ton propre ordinateur).
 - 🔑 **Personne ne peut se faire passer pour Goupil.** C'est Firefox
   lui-même qui lance le pont, et seulement pour l'extension Goupil. Un faux
   programme ne peut pas s'interposer.
@@ -216,8 +224,20 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
 - **Socket Unix privé.** L'hôte ouvre `$XDG_RUNTIME_DIR/goupil/pont.sock`
   (dossier `700`, socket `600`, dossier en mémoire vidé à la déconnexion).
   Repli : `/tmp/goupil-<uid>/`, avec vérification du propriétaire.
-  **Aucun port TCP.** Un second Firefox (autre profil) trouve la prise
-  occupée et l'indique (badge **2×**).
+  Aucun port TCP sur ce trajet. Un second Firefox (autre profil) trouve la
+  prise occupée et l'indique (badge **2×**).
+- **Boucle locale (secours).** Quand Firefox ne peut pas lancer l'hôte
+  (Flatpak, Snap), le `goupil.py mcp` lancé par Claude écoute sur
+  `127.0.0.1:47610` (repli 47611 à 47613 ; jamais `0.0.0.0`) et l'extension
+  s'y branche en WebSocket depuis sa page de fond. Une page web est refusée
+  (`Origin` doit être `moz-extension://`). La première fois : échange de
+  clés X25519 avec engagement (Claude s'engage sur sa clé avant de voir celle
+  de Firefox), code à 6 chiffres tiré des deux clés, affiché dans Claude et
+  dans Firefox ; l'utilisateur compare. Ensuite, un secret commun
+  (`~/.config/goupil/boucle`, `600`, et le stockage de l'extension) :
+  défi-réponse HMAC dans les deux sens, le secret ne circule jamais. Un
+  programme qui squatte le port ne peut se faire passer pour aucun des deux ;
+  un intermédiaire obtient un code différent.
 - **MCP en stdio.** Claude Code lance `goupil.py mcp`, un serveur MCP
   « stdio » écrit à la main (bibliothèque standard seule). Il parle les
   **deux générations** du protocole : la moderne (2026-07-28, sans état,
@@ -237,14 +257,15 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
   les tests vérifient qu'elle est à jour. Elle porte aussi la version du
   pont attendue ; si le pont installé est d'une autre version, le badge
   passe à **MAJ**. L'extension peut avancer sans que le pont change (la
-  0.3.1 utilise toujours le pont 0.3.0).
+  0.3.1 utilisait le pont 0.3.0).
 
 ## Sécurité en détail
 
 | Menace | Parade |
 |---|---|
-| Un attaquant sur le réseau (Internet, Wi-Fi public) | aucun port ouvert, aucun serveur : rien à attaquer |
-| Une page web qui essaie de joindre le pont | pas de port HTTP ; une page n'accède ni aux sockets Unix ni au native messaging |
+| Un attaquant sur le réseau (Internet, Wi-Fi public) | rien n'écoute sur le réseau : native messaging, ou boucle locale 127.0.0.1 (injoignable depuis une autre machine) |
+| Un programme local sur le port de la boucle (autre appli, appli Flatpak) | appairage par code (X25519) puis défi-réponse dans les deux sens : sans le secret, il ne peut ni donner d'ordres ni se faire passer pour Firefox |
+| Une page web qui essaie de joindre le pont | aucun service HTTP ; boucle : `Origin` autre que `moz-extension://` refusée (403) ; une page n'accède ni aux sockets Unix ni au native messaging |
 | Un faux pont qui se fait passer pour Goupil | Firefox ne lance que le programme déclaré, et seulement pour l'id `goupil@skollforge.github.io` |
 | Un faux `goupil.py` (dépôt piraté, téléchargement altéré) | empreinte SHA-256 gravée dans l'extension signée par Mozilla, vérifiée avant le lancement ; release signée GPG |
 | Un autre compte Unix, un conteneur, une appli Flatpak | socket dans `$XDG_RUNTIME_DIR` (`700`) : invisible pour eux, sauf permission explicite |
