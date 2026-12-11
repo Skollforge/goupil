@@ -33,6 +33,17 @@ document.documentElement.lang = T === TEXTES.fr ? "fr" : "en";
 for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t];
 document.title = `${T.bandeau} — ${T.titre}`;
 
+// La fenêtre s'ajuste à son contenu : selon le bureau (GNOME…), la barre de
+// titre et les bords mangent une partie de la hauteur demandée, et les
+// boutons du bas se retrouvaient coupés
+async function ajusterHauteur() {
+  const manque = document.documentElement.scrollHeight - window.innerHeight;
+  if (manque <= 0) return;
+  const fenetre = await browser.windows.getCurrent();
+  await browser.windows.update(fenetre.id, { height: fenetre.height + manque + 8 }).catch(() => {});
+}
+window.addEventListener("load", ajusterHauteur);
+
 // Compte à rebours : background.js refuse de lui-même au bout de 2 minutes
 let reste = 115;
 const decompte = document.getElementById("decompte");

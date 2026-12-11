@@ -42,7 +42,8 @@ let delaiReconnexion = 2000;
 let minuteurReconnexion = null;
 let tentative = false;        // un essai de la boucle locale est en cours
 let appaire = false;          // un secret de la boucle locale est enregistré (appairé avec Claude)
-let natifSuspenduJusqua = 0;  // pont déclaré mais qui ne démarre pas : on le laisse tranquille 5 min
+let natifSuspenduJusqua = 0;  // pont déclaré mais qui ne démarre pas (ou refusé par le système) : on le laisse tranquille
+let echecsNatif = 0;          // … de plus en plus longtemps : 30 s, 1 min, 2 min, puis 5 min au plus
 let sitesInterdits = [];      // domaines où Goupil refuse d'agir
 
 // Boucle locale (Firefox en Flatpak ou en Snap : il ne peut pas lancer le
@@ -87,7 +88,10 @@ function connecter() {
   let aDitBonjour = false;
   hote = port;
   port.onMessage.addListener((message) => {
-    if (message && message.type === "bonjour") aDitBonjour = true;
+    if (message && message.type === "bonjour") {
+      aDitBonjour = true;
+      echecsNatif = 0;
+    }
     recevoir(port, message);
   });
   port.onDisconnect.addListener(() => {
@@ -100,10 +104,15 @@ function connecter() {
       planifierReconnexion();
       return;
     }
-    // Pont déclaré mais qui s'arrête aussitôt (Python disparu…) : on ne le
-    // relance plus pendant 5 min, pour ne pas lancer Python sans fin
+    // Pont déclaré mais qui s'arrête aussitôt (Python disparu…), ou lancement
+    // refusé par le système (portail du Snap) : on espace les essais, pour ne
+    // pas lancer Python sans fin, sans attendre 5 min la première fois (le
+    // refus du système peut avoir été levé entre-temps)
     const pasInstalle = /No such native application/i.test(String(port.error && port.error.message));
-    if (!pasInstalle) natifSuspenduJusqua = Date.now() + 300000;
+    if (!pasInstalle) {
+      natifSuspenduJusqua = Date.now() + Math.min(30000 * 2 ** echecsNatif, 300000);
+      echecsNatif += 1;
+    }
     essayerBoucle();
   });
 }
@@ -644,6 +653,7 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
   }
   if (message.type === "reessayer") {
     delaiReconnexion = 2000;
+    natifSuspenduJusqua = 0;   // demandé par l'utilisateur : on retente aussi le trajet direct
     connecter();
     return Promise.resolve(true);
   }

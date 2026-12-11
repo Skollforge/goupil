@@ -16,6 +16,7 @@ const TEXTES = {
     saisie: "Tape ici le code à 6 chiffres que Claude t'affiche dans ta conversation :",
     valider: "Valider", refuser: "Refuser",
     faux: (n) => `Ce n'est pas le code de Claude. Encore ${n} essai(s).`,
+    format: "Il faut les 6 chiffres du code de Claude (ce n'est pas compté comme un essai).",
     bonCode: "✅ Bon code : c'est bien ton Claude.",
     donner: "Donne maintenant ce code à Claude, dans ta conversation :",
     fermeture: "Cette fenêtre se fermera d'elle-même quand Claude l'aura reçu.",
@@ -30,6 +31,7 @@ const TEXTES = {
     saisie: "Type here the 6-digit code that Claude shows you in your conversation:",
     valider: "Confirm", refuser: "Refuse",
     faux: (n) => `That is not Claude's code. ${n} attempt(s) left.`,
+    format: "Claude's code has 6 digits (this does not count as an attempt).",
     bonCode: "✅ Right code: this is your Claude.",
     donner: "Now give this code to Claude, in your conversation:",
     fermeture: "This window will close by itself once Claude has received it.",
@@ -43,6 +45,17 @@ document.documentElement.lang = T === TEXTES.fr ? "fr" : "en";
 for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t];
 document.title = `${T.bandeau} — ${T.titre}`;
 
+// La fenêtre s'ajuste à son contenu : selon le bureau (GNOME…), la barre de
+// titre et les bords mangent une partie de la hauteur demandée, et les
+// boutons du bas se retrouvaient coupés
+async function ajusterHauteur() {
+  const manque = document.documentElement.scrollHeight - window.innerHeight;
+  if (manque <= 0) return;
+  const fenetre = await browser.windows.getCurrent();
+  await browser.windows.update(fenetre.id, { height: fenetre.height + manque + 8 }).catch(() => {});
+}
+window.addEventListener("load", ajusterHauteur);
+
 const saisie = document.getElementById("saisie");
 const erreur = document.getElementById("erreur");
 
@@ -50,6 +63,7 @@ function montrerCodeFirefox(code) {
   document.getElementById("etape1").hidden = true;
   document.getElementById("etape2").hidden = false;
   document.getElementById("code-firefox").textContent = code;
+  ajusterHauteur();
 }
 
 // Rouverte (ou rechargée) au milieu : on reprend où on en était
@@ -60,12 +74,22 @@ browser.runtime.sendMessage({ type: "appairageEtat" }).then((e) => {
 
 document.getElementById("etape1").addEventListener("submit", async (evenement) => {
   evenement.preventDefault();
+  // Pas 6 chiffres (champ vide, clavier en majuscules…) : on le dit sans
+  // consommer d'essai, ce n'est pas une tentative de deviner le code
+  if (saisie.value.replace(/\D/g, "").length !== 6) {
+    erreur.textContent = T.format;
+    erreur.hidden = false;
+    ajusterHauteur();
+    saisie.focus();
+    return;
+  }
   const r = await browser.runtime.sendMessage({ type: "codeClaude", code: saisie.value });
   if (r && r.ok) {
     montrerCodeFirefox(r.codeFirefox);
   } else {
     erreur.textContent = T.faux(r ? r.reste : 0);
     erreur.hidden = false;
+    ajusterHauteur();
     saisie.value = "";
     saisie.focus();
   }

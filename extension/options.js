@@ -20,8 +20,9 @@ function prompt(fr) {
 2. Vérifie son empreinte SHA-256. Si elle ne correspond pas, arrête tout, efface ce fichier .new sans le lancer et préviens-moi :
    echo "${sha256}  $HOME/.local/share/goupil/goupil.py.new" | sha256sum -c -
 
-3. Lance l'installation (elle met le pont à sa place et efface le .new). Elle attend que je clique « Autoriser » dans Firefox : laisse-lui jusqu'à 3 minutes.
+3. Lance l'installation (elle met le pont à sa place et efface le .new). Elle attend que je clique « Autoriser » (avec un Firefox Snap, d'abord dans une fenêtre du système) : laisse-lui jusqu'à 2 minutes et transmets-moi ses consignes.
    python3 ${fichier} installer
+   Si python3 est introuvable et que tu tournes dans un bac à sable Flatpak, remplace « python3 » par « flatpak-spawn --host python3 ». Sinon, dis-moi d'installer Python 3 et arrête-toi.
 
 4. Dis-moi ce qui s'est passé, puis demande-moi de te relancer (ou de taper /mcp) pour que les outils Firefox apparaissent.
 
@@ -34,8 +35,9 @@ Code source et explications : https://github.com/Skollforge/goupil (licence MIT)
 2. Check its SHA-256 fingerprint. If it does not match, stop, delete that .new file without running it, and tell me:
    echo "${sha256}  $HOME/.local/share/goupil/goupil.py.new" | sha256sum -c -
 
-3. Run the installer (it puts the bridge in place and deletes the .new file). It waits for me to click "Allow" in Firefox: give it up to 3 minutes.
+3. Run the installer (it puts the bridge in place and deletes the .new file). It waits for me to click "Allow" (with a Snap Firefox, first in a system window): give it up to 2 minutes and pass its instructions on to me.
    python3 ${fichier} installer
+   If python3 is not found and you are running inside a Flatpak sandbox, replace "python3" with "flatpak-spawn --host python3". Otherwise, ask me to install Python 3 and stop.
 
 4. Tell me what happened, then ask me to restart you (or type /mcp) so the Firefox tools show up.
 
@@ -46,13 +48,13 @@ Source code and explanations: https://github.com/Skollforge/goupil (MIT license)
 const TEXTES = {
   fr: {
     ongletParametres: "Paramètres", ongletApropos: "À propos", ongletInfos: "Infos",
-    connexion: "Connexion à Claude Code",
+    connexion: "Connexion à Claude",
     connexionAide: "Une seule fois, en trois gestes :",
     etape1: "Clique « Copier le prompt » ci-dessous.",
-    etape2: "Colle-le dans Claude Code et laisse-le faire.",
-    etape3: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre, puis relance Claude Code.",
-    transparence: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans ~/.local/share/goupil/. Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Ailleurs, seules deux petites déclarations sont écrites, pour Firefox et pour Claude Code. Pas de mot de passe administrateur. Aucun port ouvert sur le réseau : quand Firefox ne peut pas lancer le pont (Flatpak, Snap) ou n'est pas encore ouvert, Claude ouvre un port sur la boucle locale (127.0.0.1, joignable depuis cet ordinateur uniquement) tant qu'il tourne, et le secret de l'appairage est gardé dans ~/.config/goupil/.",
-    copier: "Copier le prompt", copie: "Copié ✔ — colle-le dans Claude Code.",
+    etape2: "Colle-le dans Claude Code (ou l'onglet Code de Claude Desktop) et laisse-le faire.",
+    etape3: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre (Firefox Snap : d'abord dans la fenêtre du système), puis relance Claude.",
+    transparence: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans ~/.local/share/goupil/. Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Ailleurs, seules de petites déclarations sont écrites : pour chaque Firefox où Goupil est installé, et pour chaque client Claude (Claude Code, Claude Desktop). Pas de mot de passe administrateur. Aucun port ouvert sur le réseau : quand Firefox ne peut pas lancer le pont (Flatpak, Snap) ou n'est pas encore ouvert, Claude ouvre un port sur la boucle locale (127.0.0.1, joignable depuis cet ordinateur uniquement) tant qu'il tourne, et le secret de l'appairage est gardé dans ~/.config/goupil/.",
+    copier: "Copier le prompt", copie: "Copié ✔ — colle-le dans Claude.",
     voirPrompt: "Voir le prompt avant de le copier",
     manuel: "Tu préfères le faire toi-même ? Les mêmes commandes, à la main, sont dans le README (GitHub).",
     autreSysteme: "Windows et macOS : pas encore pris en charge, ça arrive. Goupil fonctionne aujourd'hui sous Linux.",
@@ -65,7 +67,7 @@ const TEXTES = {
     etatOn: "● Prêt : Claude peut piloter les onglets du groupe « Claude ».",
     parBoucle: " (par la boucle locale)",
     etatPause: "● En pause.",
-    etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude Code » ci-dessous.",
+    etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude » ci-dessous.",
     etatAttente: "● Appairé avec Claude, en attente : aucun Claude n'utilise Goupil en ce moment (il se branchera tout seul à sa prochaine action dans Firefox).",
     etatMaj: "● Le pont doit être mis à jour : refais la connexion ci-dessous (même prompt, il remplace l'ancien).",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
@@ -81,7 +83,7 @@ const TEXTES = {
     badgeOccupe: "un autre Firefox utilise déjà le pont",
     badgeAppairer: "Claude est là (boucle locale), appairage à faire",
     fonctionnement: "Fonctionnement",
-    fonctionnementTexte: "Firefox lance lui-même goupil.py (« native messaging ») et l'arrête en se fermant. Claude Code le joint par une prise privée, dans un dossier que seul ton compte peut ouvrir. Firefox en Flatpak ou en Snap : c'est Claude qui ouvre une porte sur la boucle locale (127.0.0.1, joignable seulement depuis cet ordinateur) ; la première fois, tu tapes dans Firefox le code affiché par Claude, puis tu donnes à Claude celui affiché par Firefox (vérifie que cette fenêtre est bien celle de Firefox). Aucun serveur, aucune donnée envoyée au projet.",
+    fonctionnementTexte: "Firefox lance lui-même goupil.py (« native messaging ») et l'arrête en se fermant. Claude le joint par une prise privée, dans un dossier que seul ton compte peut ouvrir. Firefox en Flatpak ou en Snap : c'est Claude qui ouvre une porte sur la boucle locale (127.0.0.1, joignable seulement depuis cet ordinateur) ; la première fois, tu tapes dans Firefox le code affiché par Claude, puis tu donnes à Claude celui affiché par Firefox (vérifie que cette fenêtre est bien celle de Firefox). Aucun serveur, aucune donnée envoyée au projet.",
     securite: "Sécurité",
     securiteTexte: "Claude n'agit que dans le groupe d'onglets « Claude », jamais sur les sites interdits, et n'écrit jamais dans un champ de mot de passe. Aucun code venu de l'extérieur n'est exécuté. Un clic sur l'icône met tout en pause. Le contenu des pages que Claude lit part chez le fournisseur de l'IA par ton propre client Claude, comme si tu l'y collais toi-même.",
     depannage: "Dépannage",
@@ -89,13 +91,13 @@ const TEXTES = {
   },
   en: {
     ongletParametres: "Settings", ongletApropos: "About", ongletInfos: "Info",
-    connexion: "Connect to Claude Code",
+    connexion: "Connect to Claude",
     connexionAide: "Only once, in three steps:",
     etape1: "Click “Copy the prompt” below.",
-    etape2: "Paste it into Claude Code and let it work.",
-    etape3: "Click “Allow” in the Goupil window that opens, then restart Claude Code.",
-    transparence: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in ~/.local/share/goupil/. Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Elsewhere, only two small declarations are written, for Firefox and for Claude Code. No administrator password. No port opened on the network: when Firefox cannot start the bridge (Flatpak, Snap) or is not open yet, Claude opens a port on the local loopback (127.0.0.1, reachable from this computer only) while it runs, and the pairing secret is kept in ~/.config/goupil/.",
-    copier: "Copy the prompt", copie: "Copied ✔ — paste it into Claude Code.",
+    etape2: "Paste it into Claude Code (or the Code tab of Claude Desktop) and let it work.",
+    etape3: "Click “Allow” in the Goupil window that opens (Snap Firefox: first in the system window), then restart Claude.",
+    transparence: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in ~/.local/share/goupil/. Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Elsewhere, only small declarations are written: for each Firefox where Goupil is installed, and for each Claude client (Claude Code, Claude Desktop). No administrator password. No port opened on the network: when Firefox cannot start the bridge (Flatpak, Snap) or is not open yet, Claude opens a port on the local loopback (127.0.0.1, reachable from this computer only) while it runs, and the pairing secret is kept in ~/.config/goupil/.",
+    copier: "Copy the prompt", copie: "Copied ✔ — paste it into Claude.",
     voirPrompt: "See the prompt before copying it",
     manuel: "Prefer doing it yourself? The same commands, by hand, are in the README (GitHub).",
     autreSysteme: "Windows and macOS: not supported yet, coming soon. Goupil works on Linux today.",
@@ -108,7 +110,7 @@ const TEXTES = {
     etatOn: "● Ready: Claude can drive the tabs of the “Claude” group.",
     parBoucle: " (through the local loopback)",
     etatPause: "● Paused.",
-    etatOff: "● Not connected to Claude yet: see “Connect to Claude Code” below.",
+    etatOff: "● Not connected to Claude yet: see “Connect to Claude” below.",
     etatAttente: "● Paired with Claude, waiting: no Claude is using Goupil right now (it will connect by itself at its next Firefox action).",
     etatMaj: "● The bridge needs an update: connect again below (same prompt, it replaces the old one).",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
@@ -124,7 +126,7 @@ const TEXTES = {
     badgeOccupe: "another Firefox already uses the bridge",
     badgeAppairer: "Claude is here (local loopback), pairing needed",
     fonctionnement: "How it works",
-    fonctionnementTexte: "Firefox itself starts goupil.py (“native messaging”) and stops it when it closes. Claude Code reaches it through a private socket, in a folder only your account can open. Firefox as a Flatpak or Snap: Claude opens a door on the local loopback (127.0.0.1, reachable only from this computer); the first time, you type in Firefox the code Claude shows, then give Claude the one Firefox shows (check that this window really is Firefox's). No server, no data sent to the project.",
+    fonctionnementTexte: "Firefox itself starts goupil.py (“native messaging”) and stops it when it closes. Claude reaches it through a private socket, in a folder only your account can open. Firefox as a Flatpak or Snap: Claude opens a door on the local loopback (127.0.0.1, reachable only from this computer); the first time, you type in Firefox the code Claude shows, then give Claude the one Firefox shows (check that this window really is Firefox's). No server, no data sent to the project.",
     securite: "Security",
     securiteTexte: "Claude only acts in the “Claude” tab group, never on blocked sites, and never types into a password field. No code from outside is ever executed. One click on the icon pauses everything. The content of pages Claude reads goes to the AI provider through your own Claude client, as if you had pasted it there yourself.",
     depannage: "Troubleshooting",
