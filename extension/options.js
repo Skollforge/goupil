@@ -66,6 +66,7 @@ const TEXTES = {
     parBoucle: " (par la boucle locale)",
     etatPause: "● En pause.",
     etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude Code » ci-dessous.",
+    etatAttente: "● Appairé avec Claude, en attente : aucun Claude n'utilise Goupil en ce moment (il se branchera tout seul à sa prochaine action dans Firefox).",
     etatMaj: "● Le pont doit être mis à jour : refais la connexion ci-dessous (même prompt, il remplace l'ancien).",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
     etatAppairer: "● Claude est là, par la boucle locale : demande-lui une action dans Firefox, puis tape dans la fenêtre « Goupil » le code que Claude affiche, et donne-lui en retour celui de Firefox.",
@@ -108,6 +109,7 @@ const TEXTES = {
     parBoucle: " (through the local loopback)",
     etatPause: "● Paused.",
     etatOff: "● Not connected to Claude yet: see “Connect to Claude Code” below.",
+    etatAttente: "● Paired with Claude, waiting: no Claude is using Goupil right now (it will connect by itself at its next Firefox action).",
     etatMaj: "● The bridge needs an update: connect again below (same prompt, it replaces the old one).",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
     etatAppairer: "● Claude is here, through the local loopback: ask it for a Firefox action, then type in the “Goupil” window the code Claude shows, and give Claude back the one Firefox shows.",
@@ -166,7 +168,7 @@ async function afficherEtat() {
   try { e = await browser.runtime.sendMessage({ type: "etat" }); } catch { return; }
   const [texte, ok] = e.enPause ? [T.etatPause, false]
     : e.aAppairer ? [T.etatAppairer, false]
-    : !e.connecte ? [T.etatOff, false]
+    : !e.connecte ? [e.appaire ? T.etatAttente : T.etatOff, false]
       : e.occupe ? [T.etatOccupe, false]
         : e.versionPont !== e.versionPontAttendue ? [T.etatMaj, false]
           : [T.etatOn + (e.boucle ? T.parBoucle : ""), true];
