@@ -1,22 +1,17 @@
 {
   "format": 1,
-  "commit": "061761c41f3e64ed64047a442e1160951e5a7256",
-  "empreinte": "c5918c366862032e8d6bea9dbdb9ec2d93bf0f3f2dab61067a17022329127e2b",
-  "date": "2026-12-10",
-  "niveau": "complet",
-  "version": "v0.3.0",
+  "commit": "ae58804fa59b8cffbfe7bde1aed5be5dd73a1824",
+  "empreinte": "1efb08056417da640491e0b7e525ac68d04cd60a29d7140130b261f05d86b10a",
+  "date": "2026-12-11",
+  "niveau": "push",
+  "version": "v0.3.1",
   "relecteurs": [
     "Claude Opus 5.5 — qualité",
-    "Claude Opus 5.5 — performance",
     "Claude Opus 5.5 — sécurité",
-    "Claude Opus 5.5 — privilèges",
-    "Claude Opus 5.5 — confidentialité",
-    "Claude Opus 5.5 — infos personnelles",
-    "Qwen3-Coder, Alibaba, en local — sécurité et qualité"
+    "Claude Opus 5.5 — infos personnelles"
   ],
   "outils": [
     "gitleaks 8.30.1",
-    "ShellCheck 0.11.0",
     "statix",
     "deadnix 1.3.2",
     "Ruff 0.15.14",
@@ -24,15 +19,15 @@
   ],
   "trouves": {
     "critique": 0,
-    "important": 7,
-    "mineur": 19,
-    "suggestion": 6
+    "important": 1,
+    "mineur": 2,
+    "suggestion": 1
   },
   "ouverts": {
     "critique": 0,
     "important": 0,
-    "mineur": 3,
-    "suggestion": 6
+    "mineur": 0,
+    "suggestion": 0
   },
   "derniere_complete": {
     "date": "2026-12-10",
