@@ -345,6 +345,11 @@ async def poignee_websocket(lecteur: asyncio.StreamReader, ecrivain: asyncio.Str
         nom, _, valeur = ligne.decode("latin-1").partition(":")
         entetes[nom.strip().lower()] = valeur.strip()
     cle = entetes.get("sec-websocket-key", "")
+    if premiere_ligne.split(b" ")[:2] == [b"GET", b"/"] and "upgrade" not in entetes:
+        # Simple sondage de l'extension (« quelqu'un est là ? ») : 204, sans
+        # rien dire de plus (un 403 s'afficherait en rouge dans sa console)
+        ecrivain.write(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        return False
     valide = (premiere_ligne.split(b" ")[:2] == [b"GET", b"/"]
               and "websocket" in entetes.get("upgrade", "").lower()
               and origine_extension(entetes.get("origin", ""))
