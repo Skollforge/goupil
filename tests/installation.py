@@ -184,6 +184,13 @@ installe = MAISON / ".config/Claude"
 verifier("reste d'un ancien Claude Desktop (appli désinstallée) : ignoré",
          g.trouver_claude() is None and [c for _, c in g.configs_mcp()] == [cfg], g.configs_mcp())
 (MAISON / "usr/share/applications").mkdir(parents=True)
+(MAISON / "usr/share/applications/claude-code-url-handler.desktop").write_text("[Desktop Entry]\nName=Claude Code\n")
+verifier("raccourci d'un autre outil Claude : pas un Claude Desktop", not g.claude_desktop_installe())
+appimage = MAISON / ".local/share/applications/appimagekit_0f1e-Claude.desktop"
+appimage.parent.mkdir(parents=True)
+appimage.write_text("[Desktop Entry]\nType=Application\nName=Claude\n")
+verifier("AppImage intégrée (Name=Claude) : Claude Desktop reconnu", g.claude_desktop_installe())
+appimage.unlink()
 (MAISON / "usr/share/applications/claude-desktop.desktop").write_text("[Desktop Entry]\n")
 for version in ("2.1.99", "2.1.335", "2.1.4"):
     c = installe / "claude-code" / version / "abc" / "claude"

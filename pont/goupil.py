@@ -1870,10 +1870,24 @@ def claude_desktop_installe() -> bool:
         except OSError:
             continue
         for r in raccourcis:
-            nom = r.stem.lower().replace("_", "-")
-            if r.stem not in IDS_CLAUDE_DESKTOP_FLATPAK and ("claude-desktop" in nom or nom == "claude"):
+            if "claude" in r.stem.lower() and r.stem not in IDS_CLAUDE_DESKTOP_FLATPAK and raccourci_claude_desktop(r):
                 return True
     return False
+
+
+def raccourci_claude_desktop(raccourci: Path) -> bool:
+    """Un raccourci de menu est-il celui de Claude Desktop ? Son nom de
+    fichier (claude-desktop.desktop) ou, pour une AppImage intégrée
+    (appimagekit_<hash>-Claude.desktop), sa ligne Name=. Rien n'est exécuté."""
+    nom = raccourci.stem.lower().replace("_", "-")
+    if "claude-desktop" in nom or nom == "claude":
+        return True
+    try:
+        with open(raccourci, encoding="utf-8", errors="replace") as f:
+            lignes = f.read(65536).splitlines()
+    except OSError:
+        return False
+    return any(ligne.strip().lower() in ("name=claude", "name=claude desktop") for ligne in lignes)
 
 
 def dossiers_claude_desktop(flatpak: bool = True) -> list[Path]:
