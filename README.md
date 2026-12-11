@@ -49,9 +49,10 @@ The tools have the **same names and parameters** as those of the official
 | Platform | State |
 |---|---|
 | **Linux** + Claude Code | ✅ works (regular Firefox) |
+| Firefox as a Snap (Ubuntu) | ✅ tested (Ubuntu 26.04, Firefox 162): direct route through the system, after one click on "Allow" in its window |
 | Firefox as a Flatpak | ✅ works, through the local loopback (pairing by code, see below) |
-| Firefox as a Snap | ⚠️ should work the same way, not tested yet |
-| Claude Desktop | ⏳ planned (`.mcpb` bundle) |
+| LibreWolf, Floorp, Zen, Waterfox | ⚠️ supported (the bridge is declared to each one where Goupil is installed), not tested yet |
+| Claude Desktop (Linux, app or Flatpak) | ⚠️ registered automatically (chat and Code tab), not tested yet |
 | Windows, macOS | ⏳ planned, not supported yet |
 | Firefox for Android | ❌ never: see below |
 
@@ -68,14 +69,19 @@ The tools have the **same names and parameters** as those of the official
    [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/goupil@skollforge.github.io/).
    Its options open by themselves.
 2. In the **Settings** tab, click **"Copy the prompt"**, paste it into
-   **Claude Code** and let it work. It downloads the bridge, **checks its
+   **Claude Code** (or the Code tab of Claude Desktop) and let it work. It downloads the bridge, **checks its
    fingerprint**, then installs it.
 3. A small Goupil window opens in Firefox: click **"Allow"**. Restart
-   Claude Code (or type `/mcp`). The icon's badge turns **ON**. 🦊
+   Claude (or type `/mcp`). The icon's badge turns **ON**. 🦊
+
+**Firefox as a Snap (Ubuntu)?** Before Goupil's window, a **system** window
+asks whether Firefox may start "goupil": click **"Allow"** with the mouse
+(the Enter key refuses, and the system remembers that refusal; running the
+installer again clears it).
 
 That's it: no administrator password, no key to copy by hand.
 
-**Firefox as a Flatpak or a Snap?** It cannot start the bridge itself, so
+**Firefox as a Flatpak (or a Snap the system refused)?** It cannot start the bridge itself, so
 Goupil goes through the *local loopback* (127.0.0.1, reachable only from
 your own computer): Claude opens a door, the extension knocks on it. The
 first time, Claude shows you a 6-digit code: type it in the Firefox window
@@ -135,8 +141,10 @@ and nothing else:
 |---|---|---|
 | `goupil.py`, the bridge (a single Python file, ~1,000 lines, open source) | `~/.local/share/goupil/` | relays Claude's requests to Firefox |
 | `goupil-hote`, a 2-line launcher | `~/.local/share/goupil/` | lets Firefox start the bridge |
-| `goupil.json`, the declaration to Firefox | `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/` | tells Firefox: "the Goupil extension, and it alone, may start this program" |
-| a `firefox` entry in Claude Code | `~/.claude.json` (via `claude mcp add`) | tells Claude Code how to reach the bridge |
+| `goupil-mcp`, a launcher of a few lines | `~/.local/share/goupil/` | the command given to every Claude (inside a Flatpak, it starts the bridge on the host) |
+| `goupil.json`, the declaration to Firefox | `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/` (Waterfox: `~/.waterfox/…`, LibreWolf: `~/.librewolf/…`), only for the browsers where Goupil is installed | tells Firefox: "the Goupil extension, and it alone, may start this program" |
+| a `firefox` entry in Claude Code | `~/.claude.json` (via `claude mcp add`, the system's or Claude Desktop's) | tells Claude Code how to reach the bridge |
+| a `firefox` entry in Claude Desktop | `claude_desktop_config.json` (previous version kept as `.avant-goupil`) | same, for the Claude Desktop chat |
 | `autorisation`, a random secret | `~/.config/goupil/` (readable by you only) | created when you click "Allow" |
 | `boucle`, the pairing secret | `~/.config/goupil/` (readable by you only) | Flatpak/Snap Firefox only, after pairing |
 
@@ -222,7 +230,14 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
 - **Firefox Snap (Ubuntu).** The Snap does not start the host itself: it
   goes through the `xdg-desktop-portal` portal ("WebExtensions"), which
   reads the manifest in `~/.mozilla/native-messaging-hosts/` **on the host
-  machine** and starts the bridge **outside the sandbox**.
+  machine** and starts the bridge **outside the sandbox**. The first time,
+  the system asks the user and remembers the answer (`webextensions` table
+  of the permission store); `goupil.py etat` reports a refusal, `installer`
+  clears it.
+- **Claude clients in a Flatpak.** The `goupil-mcp` launcher detects the
+  sandbox (`/.flatpak-info`): if it may start a program on the host
+  (`flatpak-spawn --host`), the bridge runs there, next to Firefox;
+  otherwise it runs inside the sandbox and uses the local loopback.
 - **Private Unix socket.** The host opens `$XDG_RUNTIME_DIR/goupil/pont.sock`
   (folder `700`, socket `600`, in-memory folder wiped at logout).
   Fallback: `/tmp/goupil-<uid>/`, with an owner check.

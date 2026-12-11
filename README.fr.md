@@ -49,9 +49,10 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 | Plateforme | État |
 |---|---|
 | **Linux** + Claude Code | ✅ fonctionne (Firefox classique) |
+| Firefox en Snap (Ubuntu) | ✅ testé (Ubuntu 26.04, Firefox 162) : trajet direct par le système, après un clic « Autoriser » dans sa fenêtre |
 | Firefox en Flatpak | ✅ fonctionne, par la boucle locale (appairage par code, voir plus bas) |
-| Firefox en Snap | ⚠️ devrait marcher de la même façon, pas encore testé |
-| Claude Desktop | ⏳ prévu (bundle `.mcpb`) |
+| LibreWolf, Floorp, Zen, Waterfox | ⚠️ pris en charge (le pont est déclaré à chacune où Goupil est installé), pas encore testés |
+| Claude Desktop (Linux, appli ou Flatpak) | ⚠️ enregistré automatiquement (conversation et onglet Code), pas encore testé |
 | Windows, macOS | ⏳ prévus, pas encore pris en charge |
 | Firefox pour Android | ❌ jamais : voir ci-dessous |
 
@@ -68,14 +69,19 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
    [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/goupil@skollforge.github.io/).
    Ses options s'ouvrent toutes seules.
 2. Dans l'onglet **Paramètres**, clique **« Copier le prompt »**, colle-le
-   dans **Claude Code** et laisse-le faire. Il télécharge le pont, **vérifie
+   dans **Claude Code** (ou l'onglet Code de Claude Desktop) et laisse-le faire. Il télécharge le pont, **vérifie
    son empreinte**, puis l'installe.
 3. Une petite fenêtre Goupil s'ouvre dans Firefox : clique **« Autoriser »**.
-   Relance Claude Code (ou tape `/mcp`). Le badge de l'icône passe à **ON**. 🦊
+   Relance Claude (ou tape `/mcp`). Le badge de l'icône passe à **ON**. 🦊
+
+**Firefox en Snap (Ubuntu) ?** Avant la fenêtre de Goupil, une fenêtre du
+**système** demande si Firefox peut lancer « goupil » : clique
+**« Autoriser »** à la souris (la touche Entrée refuse, et le système retient
+ce refus ; relancer l'installation l'efface).
 
 C'est tout : pas de mot de passe administrateur, pas de clé à recopier.
 
-**Firefox en Flatpak ou en Snap ?** Il ne peut pas lancer le pont lui-même :
+**Firefox en Flatpak (ou Snap dont le système a refusé) ?** Il ne peut pas lancer le pont lui-même :
 Goupil passe alors par la *boucle locale* (127.0.0.1, joignable seulement
 depuis ton propre ordinateur). Claude ouvre une porte, l'extension vient y
 frapper. La première fois, Claude t'affiche un code à 6 chiffres : tape-le
@@ -138,8 +144,10 @@ Code, et rien d'autre :
 |---|---|---|
 | `goupil.py`, le pont (un seul fichier Python, ~1 000 lignes, open source) | `~/.local/share/goupil/` | relaie les demandes de Claude vers Firefox |
 | `goupil-hote`, un lanceur de 2 lignes | `~/.local/share/goupil/` | permet à Firefox de lancer le pont |
-| `goupil.json`, la déclaration à Firefox | `~/.mozilla/native-messaging-hosts/` et `~/.config/mozilla/native-messaging-hosts/` | dit à Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme » |
-| une entrée `firefox` dans Claude Code | `~/.claude.json` (via `claude mcp add`) | dit à Claude Code comment joindre le pont |
+| `goupil-mcp`, un lanceur de quelques lignes | `~/.local/share/goupil/` | la commande donnée à chaque Claude (dans un Flatpak, il lance le pont sur le système) |
+| `goupil.json`, la déclaration à Firefox | `~/.mozilla/native-messaging-hosts/` et `~/.config/mozilla/native-messaging-hosts/` (Waterfox : `~/.waterfox/…`, LibreWolf : `~/.librewolf/…`), seulement pour les navigateurs où Goupil est installé | dit à Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme » |
+| une entrée `firefox` dans Claude Code | `~/.claude.json` (via `claude mcp add`, celle du système ou celle de Claude Desktop) | dit à Claude Code comment joindre le pont |
+| une entrée `firefox` dans Claude Desktop | `claude_desktop_config.json` (ancienne version gardée en `.avant-goupil`) | pareil, pour la conversation de Claude Desktop |
 | `autorisation`, un secret aléatoire | `~/.config/goupil/` (lisible par toi seul) | créé quand tu cliques « Autoriser » |
 | `boucle`, le secret de l'appairage | `~/.config/goupil/` (lisible par toi seul) | Firefox en Flatpak/Snap seulement, après l'appairage |
 
@@ -226,7 +234,14 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
 - **Firefox Snap (Ubuntu).** Le Snap ne lance pas l'hôte lui-même : il
   passe par le portail `xdg-desktop-portal` (« WebExtensions »), qui lit le
   manifeste dans `~/.mozilla/native-messaging-hosts/` **sur la machine** et
-  lance le pont **hors du bac à sable**.
+  lance le pont **hors du bac à sable**. La première fois, le système
+  demande l'accord de l'utilisateur et retient sa réponse (table
+  `webextensions` du magasin de permissions) ; `goupil.py etat` signale un
+  refus, `installer` l'efface.
+- **Clients Claude en Flatpak.** Le lanceur `goupil-mcp` détecte le bac à
+  sable (`/.flatpak-info`) : s'il a le droit de lancer un programme sur le
+  système (`flatpak-spawn --host`), le pont y tourne, à côté de Firefox ;
+  sinon il tourne dans le bac à sable et passe par la boucle locale.
 - **Socket Unix privé.** L'hôte ouvre `$XDG_RUNTIME_DIR/goupil/pont.sock`
   (dossier `700`, socket `600`, dossier en mémoire vidé à la déconnexion).
   Repli : `/tmp/goupil-<uid>/`, avec vérification du propriétaire.
