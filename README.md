@@ -80,8 +80,9 @@ Goupil goes through the *local loopback* (127.0.0.1, reachable only from
 your own computer): Claude opens a door, the extension knocks on it. The
 first time, Claude shows you a 6-digit code: type it in the Firefox window
 with an orange **"Firefox · Goupil"** banner. Firefox then shows its own
-code: give it to Claude. Nothing to compare by eye, nobody can get in
-between. To see the prompt **before** copying it, expand "See the prompt
+code: give it to Claude. Nothing to compare by eye. Check that the window
+really is a Firefox window (`moz-extension://…` address at the top): a
+program imitating it is the only way left to get in between. To see the prompt **before** copying it, expand "See the prompt
 before copying it" in the options: it is three ordinary commands, which you
 can also [type yourself](#manual-install).
 

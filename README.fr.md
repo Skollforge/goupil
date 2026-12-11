@@ -81,7 +81,9 @@ depuis ton propre ordinateur). Claude ouvre une porte, l'extension vient y
 frapper. La première fois, Claude t'affiche un code à 6 chiffres : tape-le
 dans la fenêtre de Firefox à bandeau orange **« Firefox · Goupil »**.
 Firefox affiche alors son propre code : donne-le à Claude. Rien à comparer
-à l'œil, personne ne peut s'interposer. Pour voir le prompt **avant** de le copier, déplie « Voir le
+à l'œil. Vérifie que la fenêtre est bien une fenêtre de Firefox (adresse
+`moz-extension://…` en haut) : un programme qui l'imiterait est le seul
+moyen qui reste de s'interposer. Pour voir le prompt **avant** de le copier, déplie « Voir le
 prompt » dans les options : ce sont trois commandes ordinaires, que tu peux
 aussi [taper toi-même](#installation-manuelle).
 

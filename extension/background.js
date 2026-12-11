@@ -316,6 +316,7 @@ const DELAI_APPAIRAGE = 300000;   // 5 minutes pour taper les deux codes
 const ESSAIS_CODE = 3;
 let appairage = null;   // { lien, engagement, paire, cle, alea, codeClaude, codeFirefox, secret, trace, … }
 let appairageBloqueJusqua = 0;   // après un abandon : pas de nouvelle fenêtre tout de suite
+let abandons = 0;                // abandons de suite : la pause s'allonge (20 s, 1 min, 5 min…)
 
 function codeDe(empreinte) {
   const nombre = new DataView(empreinte.buffer).getUint32(0) % 1000000;
@@ -327,7 +328,12 @@ function finirAppairage(a, message = null) {
   if (appairage !== a) return;
   appairage = null;
   clearTimeout(a.minuteur);
-  if (!a.reussi) appairageBloqueJusqua = Date.now() + 20000;
+  if (a.reussi) {
+    abandons = 0;
+  } else {
+    appairageBloqueJusqua = Date.now() + [20000, 60000, 300000, 900000][Math.min(abandons, 3)];
+    abandons += 1;
+  }
   if (message && hote === a.lien) a.lien.postMessage(message);
   if (a.fenetreId !== null && a.fenetreId !== undefined) browser.windows.remove(a.fenetreId).catch(() => {});
 }
@@ -392,7 +398,9 @@ async function recevoirAppairage(lien, m) {
 // Claude. (« let » : les tests la remplacent pour taper à ta place.)
 let ouvrirFenetreAppairage = async (a) => {
   const fenetre = await browser.windows.create({
-    url: browser.runtime.getURL("appairer.html"), type: "popup", width: 520, height: 620, focused: true,
+    // Au premier plan seulement la première fois : des fenêtres qui volent
+    // le focus en boucle habitueraient à taper sans lire
+    url: browser.runtime.getURL("appairer.html"), type: "popup", width: 520, height: 620, focused: abandons === 0,
   });
   a.fenetreId = fenetre.id;
   if (appairage !== a) browser.windows.remove(fenetre.id).catch(() => {});
