@@ -1282,6 +1282,13 @@ def demander_a_firefox(methode: str, params: dict) -> Any:
         s, fichier, _ = joindre_hote(DELAI_ACTION + DELAI_AUTORISATION + 5)
     except FirefoxAbsent:
         s, fichier, accueil = joindre_porte(DELAI_ATTENTE_FIREFOX)
+        if accueil.get("firefox") == "non-appaire" and accueil.get("reconnu"):
+            # Juste après un appairage, Firefox se rebranche (reconnu cette
+            # fois) : on lui laisse un instant avant d'en conclure qu'il a
+            # oublié le secret
+            s.close()
+            time.sleep(2)
+            s, fichier, accueil = joindre_porte(DELAI_ATTENTE_FIREFOX)
         if accueil.get("firefox") == "non-appaire":
             code = lancer_appairage(s, fichier)
             raise ErreurPilote(
