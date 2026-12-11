@@ -2254,8 +2254,8 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
         dire(f"ℹ️  {variante} : il ne peut pas lancer le pont lui-même, il passera par la boucle locale.")
 
     # 3. Enregistrement dans chaque client Claude (même lanceur pour tous)
-    claude_trouve = enregistrer_dans_claude(str(lanceur_claude), sans_claude)
-    relance = ("Relance Claude (ou tape /mcp)" if claude_trouve
+    enregistre = enregistrer_dans_claude(str(lanceur_claude), sans_claude)
+    relance = ("Relance Claude (ou tape /mcp)" if enregistre
                else "Enregistre Goupil dans Claude (voir plus haut), puis lance Claude")
 
     # 4. Ton accord, dans Firefox
@@ -2303,6 +2303,7 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
 
 
 def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
+    """True si Goupil est enregistré dans au moins un client Claude."""
     """Le serveur « firefox » dans chaque client Claude trouvé. Claude Code
     (CLI et onglet Code de Claude Desktop : ~/.claude.json) par sa propre
     commande « claude mcp add », ou à la main si elle est introuvable ; la
@@ -2310,9 +2311,10 @@ def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
     if sans_claude:
         dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
         dire(f"   claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
-        return True
+        return False
     claude = trouver_claude()
-    trouve = bool(claude) or (Path.home() / ".claude.json").is_file()
+    trouve = bool(claude) or (Path.home() / ".claude.json").is_file()   # un client existe
+    enregistre = False                                                  # Goupil y est
     if claude:
         existante = entree_claude(claude)
         if existante is False:
@@ -2322,16 +2324,18 @@ def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
                 claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
             r = claude_cmd(claude, "add", "--scope", "user", NOM_MCP, "--", lanceur)
             if r.returncode == 0:
+                enregistre = True
                 dire(f"✅ Enregistré dans Claude Code (serveur « {NOM_MCP} »)")
             else:
                 dire(f"⚠️  Claude Code a refusé l'enregistrement : {r.stderr.strip()}")
                 dire(f"   À la main : claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
     elif (Path.home() / ".claude.json").is_file():   # Claude Code a déjà tourné, sans commande trouvée
-        afficher_enregistrement("Claude Code", Path.home() / ".claude.json",
-                                enregistrer_json(Path.home() / ".claude.json", [lanceur], True), lanceur)
+        enregistre |= afficher_enregistrement("Claude Code", Path.home() / ".claude.json",
+                                              enregistrer_json(Path.home() / ".claude.json", [lanceur], True),
+                                              lanceur)
     for nom, chemin in configs_mcp():
         trouve = True
-        afficher_enregistrement(nom, chemin, enregistrer_json(chemin, [lanceur], False), lanceur)
+        enregistre |= afficher_enregistrement(nom, chemin, enregistrer_json(chemin, [lanceur], False), lanceur)
     if not trouve:
         dire("⚠️  Aucun Claude trouvé ici (ni Claude Code, ni Claude Desktop). Une fois installé,")
         dire("   enregistre Goupil (serveur MCP « stdio ») :")
@@ -2339,10 +2343,11 @@ def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
         dire(f"   ou, dans claude_desktop_config.json : \"mcpServers\": {{\"{NOM_MCP}\": "
              f"{{\"command\": {json.dumps(lanceur)}, \"args\": []}}}}")
         dire("   puis relance l'installation : elle le fera pour toi.")
-    return trouve
+    return enregistre
 
 
-def afficher_enregistrement(nom: str, chemin: Path, resultat: str, lanceur: str) -> None:
+def afficher_enregistrement(nom: str, chemin: Path, resultat: str, lanceur: str) -> bool:
+    """Dit le résultat ; True si Goupil est bien enregistré dans ce client."""
     dire({"ajoute": f"✅ Enregistré dans {nom} ({court(chemin)})",
           "deja": f"✅ Déjà enregistré dans {nom}",
           "autre": f"⚠️  {nom} a déjà un serveur « {NOM_MCP} » qui n'est pas Goupil : je n'y touche pas.",
@@ -2350,6 +2355,7 @@ def afficher_enregistrement(nom: str, chemin: Path, resultat: str, lanceur: str)
                        "je n'y touche pas."}[resultat])
     if resultat == "illisible":
         dire(f'   À ajouter à la main dans « mcpServers » : "{NOM_MCP}": {{"command": {json.dumps(lanceur)}}}')
+    return resultat in ("ajoute", "deja")
 
 
 def attendre_accord(delai: float = DELAI_ATTENTE_HOTE) -> Optional[dict]:

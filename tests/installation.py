@@ -226,10 +226,22 @@ g.dire = lambda *m: messages.append(" ".join(map(str, m)))
 vrais = g.configs_mcp, g.trouver_claude
 g.configs_mcp, g.trouver_claude = (lambda: []), (lambda: None)
 os.replace(MAISON / ".claude.json", MAISON / ".claude.json.cache")
-trouve = g.enregistrer_dans_claude(lanceur, False)
-os.replace(MAISON / ".claude.json.cache", MAISON / ".claude.json")
-g.configs_mcp, g.trouver_claude = vrais
-g.dire = lambda *m: None
+try:
+    trouve = g.enregistrer_dans_claude(lanceur, False)
+finally:
+    os.replace(MAISON / ".claude.json.cache", MAISON / ".claude.json")
+    g.configs_mcp, g.trouver_claude = vrais
+    g.dire = lambda *m: None
+# Un client existe mais refuse (entrée étrangère) : pas « enregistré »
+g.configs_mcp, g.trouver_claude = (lambda: [("Claude Desktop (essai)", etranger)]), (lambda: None)
+os.replace(MAISON / ".claude.json", MAISON / ".claude.json.cache")
+try:
+    refuse = g.enregistrer_dans_claude(lanceur, False)
+finally:
+    os.replace(MAISON / ".claude.json.cache", MAISON / ".claude.json")
+    g.configs_mcp, g.trouver_claude = vrais
+verifier("client trouvé mais entrée étrangère : pas compté comme enregistré", refuse is False)
+verifier("sans_claude : pas compté comme enregistré", g.enregistrer_dans_claude(lanceur, True) is False)
 verifier("aucun Claude installé : dit, avec la commande à taper",
          not trouve and any("Aucun Claude" in m for m in messages)
          and any("claude mcp add --scope user firefox" in m for m in messages), messages)
