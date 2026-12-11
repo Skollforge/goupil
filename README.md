@@ -78,9 +78,10 @@ That's it: no administrator password, no key to copy by hand.
 **Firefox as a Flatpak or a Snap?** It cannot start the bridge itself, so
 Goupil goes through the *local loopback* (127.0.0.1, reachable only from
 your own computer): Claude opens a door, the extension knocks on it. The
-first time, a Firefox window with an orange **"Firefox · Goupil"** banner
-shows a 6-digit code, and Claude shows its own: click **"Allow"** only if
-they are the same. To see the prompt **before** copying it, expand "See the prompt
+first time, Claude shows you a 6-digit code: type it in the Firefox window
+with an orange **"Firefox · Goupil"** banner. Firefox then shows its own
+code: give it to Claude. Nothing to compare by eye, nobody can get in
+between. To see the prompt **before** copying it, expand "See the prompt
 before copying it" in the options: it is three ordinary commands, which you
 can also [type yourself](#manual-install).
 
@@ -98,6 +99,7 @@ need to know, without jargon.
   reachable from your own computer).
 - 🔑 **Nobody can pretend to be Goupil.** Firefox itself starts the bridge,
   and only for the Goupil extension. A fake program cannot slip in between.
+  On the local loopback, the two codes you type do the same job.
 - ✋ **Nothing happens without your consent.** The first time a Claude
   client wants to use Firefox, a window asks you "Allow / Refuse". You can
   take that access back at any time in the options.
@@ -135,6 +137,7 @@ and nothing else:
 | `goupil.json`, the declaration to Firefox | `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/` | tells Firefox: "the Goupil extension, and it alone, may start this program" |
 | a `firefox` entry in Claude Code | `~/.claude.json` (via `claude mcp add`) | tells Claude Code how to reach the bridge |
 | `autorisation`, a random secret | `~/.config/goupil/` (readable by you only) | created when you click "Allow" |
+| `boucle`, the pairing secret | `~/.config/goupil/` (readable by you only) | Flatpak/Snap Firefox only, after pairing |
 
 - The bridge is downloaded from **this GitHub repository**, at the tag of
   your extension's version. Claude Code checks its **SHA-256 fingerprint**,
@@ -142,7 +145,7 @@ and nothing else:
 - The bridge uses **only Python's standard library**: no dependency to
   download, no `pip install`.
 - No `sudo`, no service running all the time: the bridge only lives while
-  Firefox is open.
+  Firefox is open (with a Flatpak or Snap Firefox: while Claude Code runs).
 - `python3 ~/.local/share/goupil/goupil.py desinstaller` removes everything
   (see [Uninstall](#uninstall)).
 
@@ -230,11 +233,19 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
   extension connects to it over WebSocket from its background page. A web
   page is refused (`Origin` must be `moz-extension://`). First time: X25519
   key exchange with a commitment (Claude commits to its key before seeing
-  Firefox's), a 6-digit code derived from both keys, shown in Claude and in
-  Firefox; the user compares. Then a shared secret (`~/.config/goupil/boucle`,
-  `600`, and the extension's storage): HMAC challenge-response both ways,
-  the secret never travels. A program squatting the port can impersonate
-  neither side; a man in the middle gets a different code.
+  Firefox's) and two 6-digit codes derived from the exchange. The user
+  **types** Claude's code in Firefox (Firefox then knows it talks to the
+  real Claude), then gives Firefox's code to Claude, through the
+  `goupil_appairer` tool (Claude then knows a human saw the real Firefox
+  window). Three attempts on each side; only then is the shared secret saved
+  (`~/.config/goupil/boucle`, `600`, and the extension's storage). After
+  that: HMAC challenge-response both ways, bound to the port number (a relay
+  on another port is caught), and nothing is accepted from a door that does
+  not prove the secret. A man in the middle gets different codes on each
+  side (one chance in a million per attempt).
+  Limits: the messages after the challenge are not encrypted (reading them
+  takes root on this computer), and a program can take the ports to block
+  the loopback (denial of service, not takeover).
 - **MCP over stdio.** Claude Code starts `goupil.py mcp`, a hand-written
   "stdio" MCP server (standard library only). It speaks **both
   generations** of the protocol: the modern one (2026-07-28, stateless,
@@ -262,7 +273,7 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
 | Threat | Defence |
 |---|---|
 | An attacker on the network (Internet, public Wi-Fi) | nothing listens on the network: native messaging, or the local loopback 127.0.0.1 (unreachable from another machine) |
-| A local program on the loopback port (another app, a Flatpak app) | pairing by code (X25519) then mutual challenge-response: without the secret, it can neither give orders nor pose as Firefox |
+| A local program on the loopback port (another app, a Flatpak app) | pairing by two typed codes (X25519) then mutual challenge-response bound to the port: without the secret, it can neither give orders nor pose as Firefox, even by relaying |
 | A web page trying to reach the bridge | no HTTP service; loopback: `Origin` other than `moz-extension://` refused (403); a page has access neither to Unix sockets nor to native messaging |
 | A fake bridge pretending to be Goupil | Firefox only starts the declared program, and only for the id `goupil@skollforge.github.io` |
 | A fake `goupil.py` (hacked repository, tampered download) | SHA-256 fingerprint engraved in the Mozilla-signed extension, checked before launch; GPG-signed release |
@@ -331,7 +342,8 @@ python3 ~/.local/share/goupil/goupil.py desinstaller
 ```
 
 removes the bridge, the declarations to Firefox, the Claude Code entry and
-the authorization. Only the extension remains, to be removed in Firefox
+the secrets in `~/.config/goupil/` (`autorisation`, `boucle`, and those of
+older versions). Only the extension remains, to be removed in Firefox
 (`about:addons`).
 
 ## Privacy

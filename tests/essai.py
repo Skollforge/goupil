@@ -77,7 +77,7 @@ def protocole():
     r = ancien.requete("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                       "clientInfo": {"name": "essai", "version": "0"}})
     verifier("MCP ancien : initialize", r["result"]["protocolVersion"] == "2025-06-18", r)
-    verifier("MCP ancien : tools/list", len(ancien.outils()) == 12)
+    verifier("MCP ancien : tools/list", len(ancien.outils()) == 13)
     ancien.fermer()
 
     moderne = ClientMCP()
@@ -129,8 +129,8 @@ def outils():
         return appel("get_page_text", tabId=tab)[1]
 
     noms = {t["name"] for t in client.outils()}
-    verifier("12 outils exposés, sans javascript_tool",
-             len(noms) == 12 and "javascript_tool" not in noms, str(noms))
+    verifier("12 outils Firefox + goupil_appairer, sans javascript_tool",
+             len(noms) == 13 and "goupil_appairer" in noms and "javascript_tool" not in noms, str(noms))
 
     err, t, _ = appel("tabs_context", createIfEmpty=True)
     verifier("tabs_context", not err and "tabId" in t, t)
