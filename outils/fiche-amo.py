@@ -67,10 +67,18 @@ def main() -> int:
         headers={"Authorization": f"JWT {jeton(cle, secret)}",
                  "Content-Type": "application/json", "User-Agent": "goupil-fiche-amo"})
     try:
-        with urllib.request.urlopen(requete, timeout=30) as reponse:
+        # URL https constante (pas d'entrée utilisateur) ; un PATCH n'est jamais
+        # suivi en cas de redirection, le jeton ne part donc pas ailleurs.
+        with urllib.request.urlopen(requete, timeout=30) as reponse:  # nosec B310
             resultat = json.load(reponse)
-    except urllib.error.HTTPError as e:
+    except urllib.error.HTTPError as e:  # avant URLError, dont elle hérite
         print(f"❌ AMO a refusé ({e.code}) : {e.read().decode(errors='replace')[:800]}", file=sys.stderr)
+        return 1
+    except (urllib.error.URLError, TimeoutError) as e:
+        print(f"❌ AMO injoignable (réseau, VPN ?) : {getattr(e, 'reason', e)}", file=sys.stderr)
+        return 1
+    except json.JSONDecodeError:
+        print("❌ Réponse d'AMO illisible : vérifie la fiche sur le site.", file=sys.stderr)
         return 1
 
     resume = resultat.get("summary") or {}

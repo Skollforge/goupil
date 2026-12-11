@@ -48,7 +48,7 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 
 | Plateforme | État |
 |---|---|
-| **Linux** + Claude Code | ✅ fonctionne (Firefox classique) · Firefox en Snap et Flatpak : prévus dans la conception, pas encore testés |
+| **Linux** + Claude Code | ✅ fonctionne (Firefox classique) |
 | Firefox en Flatpak | ⚠️ pas encore testé (Firefox 157+ et `xdg-native-messaging-proxy` requis) |
 | Claude Desktop | ⏳ prévu (bundle `.mcpb`) |
 | Windows, macOS | ⏳ prévus, pas encore pris en charge |
@@ -234,9 +234,10 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
   code reçu de l'extérieur n'est jamais exécuté.
 - **Empreinte.** `outils/empreinte.sh` grave l'empreinte SHA-256 de
   `pont/goupil.py` dans `extension/empreinte.js`. Le prompt la contient, et
-  les tests vérifient qu'elle est à jour. L'extension et le pont ont
-  toujours le même numéro de version ; si le pont installé est d'une autre
-  version, le badge passe à **MAJ**.
+  les tests vérifient qu'elle est à jour. Elle porte aussi la version du
+  pont attendue ; si le pont installé est d'une autre version, le badge
+  passe à **MAJ**. L'extension peut avancer sans que le pont change (la
+  0.3.1 utilise toujours le pont 0.3.0).
 
 ## Sécurité en détail
 
