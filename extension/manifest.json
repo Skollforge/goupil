@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Goupil – browser pilot for Claude",
   "version": "0.4.0",
-  "description": "Lets Claude Code drive your everyday Firefox through a local bridge: one prompt to connect, no Node.js, no network port. Unofficial.",
+  "description": "Lets Claude Code drive your everyday Firefox through a local bridge: one prompt to connect, no Node.js, local only. Unofficial.",
   "author": "Skollforge",
   "homepage_url": "https://github.com/Skollforge/goupil",
 
