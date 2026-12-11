@@ -2303,11 +2303,11 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
 
 
 def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
-    """True si Goupil est enregistré dans au moins un client Claude."""
     """Le serveur « firefox » dans chaque client Claude trouvé. Claude Code
     (CLI et onglet Code de Claude Desktop : ~/.claude.json) par sa propre
     commande « claude mcp add », ou à la main si elle est introuvable ; la
-    conversation de Claude Desktop par son claude_desktop_config.json."""
+    conversation de Claude Desktop par son claude_desktop_config.json.
+    Renvoie True si Goupil est enregistré dans au moins un client Claude."""
     if sans_claude:
         dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
         dire(f"   claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
