@@ -41,6 +41,7 @@ let enPause = false;
 let delaiReconnexion = 2000;
 let minuteurReconnexion = null;
 let tentative = false;        // un essai de la boucle locale est en cours
+let appaire = false;          // un secret de la boucle locale est enregistré (appairé avec Claude)
 let natifSuspenduJusqua = 0;  // pont déclaré mais qui ne démarre pas : on le laisse tranquille 5 min
 let sitesInterdits = [];      // domaines où Goupil refuse d'agir
 
@@ -59,7 +60,9 @@ function majBadge() {
     : aAppairer
       ? ["?", "#1565c0", "Goupil : Claude est là, appairage à faire (demande-lui une action dans Firefox)"]
       : !connecte
-      ? ["OFF", "#9e9e9e", "Goupil : pas encore relié à Claude (voir les options de l'extension)"]
+      ? ["OFF", "#9e9e9e", appaire
+        ? "Goupil : appairé, en attente de Claude (aucun Claude n'utilise Goupil en ce moment)"
+        : "Goupil : pas encore relié à Claude (voir les options de l'extension)"]
       : occupe
         ? ["2×", "#c62828", "Goupil : un autre Firefox utilise déjà le pont"]
         : versionPont !== VERSION_PONT
@@ -387,6 +390,7 @@ async function recevoirAppairage(lien, m) {
     const a = appairage;
     a.reussi = true;
     await browser.storage.local.set({ cleBoucle: hex(a.secret) });
+    appaire = true;
     finirAppairage(a);
     relancer(lien);   // on se rebranche, cette fois reconnus
   } else if (m.type === "appairage-refus" && appairage && appairage.lien === lien) {
@@ -468,7 +472,12 @@ function egal(a, b) {
 
 async function lireCleBoucle() {
   const { cleBoucle } = await browser.storage.local.get("cleBoucle");
-  return typeof cleBoucle === "string" && /^[0-9a-f]{64}$/.test(cleBoucle) ? deHex(cleBoucle) : null;
+  const valide = typeof cleBoucle === "string" && /^[0-9a-f]{64}$/.test(cleBoucle);
+  if (appaire !== valide) {
+    appaire = valide;
+    majBadge();
+  }
+  return valide ? deHex(cleBoucle) : null;
 }
 
 function planifierReconnexion(delaiMax = 10000) {
@@ -600,7 +609,7 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
   if (!page.startsWith(browser.runtime.getURL(""))) return undefined;
 
   if (message.type === "etat") {
-    return Promise.resolve({ connecte, enPause, occupe, aAppairer, versionPont, version: VERSION,
+    return Promise.resolve({ connecte, enPause, occupe, aAppairer, appaire, versionPont, version: VERSION,
       versionPontAttendue: VERSION_PONT, boucle: hote instanceof LienBoucle });
   }
   if (message.type === "reponseAccord" && page.split("?")[0] === browser.runtime.getURL("autoriser.html")) {
@@ -625,6 +634,7 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
     return (async () => {
       const avaitCle = !!(await lireCleBoucle());
       await browser.storage.local.remove("cleBoucle");   // la boucle locale devra refaire l'appairage
+      appaire = false;
       const etaitConnecte = connecte;
       if (hote && connecte) hote.postMessage({ type: "revoquer" });
       if (hote instanceof LienBoucle) relancer(hote);
