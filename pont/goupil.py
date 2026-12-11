@@ -60,6 +60,7 @@ import hmac
 import itertools
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -73,7 +74,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 NOM_HOTE = "goupil"                       # nom de l'hôte natif pour Firefox
 ID_EXTENSION = "goupil@skollforge.github.io"
@@ -82,7 +83,7 @@ NOM_MCP = "firefox"                       # outils « mcp__firefox__* » dans Cl
 DELAI_ACTION = 90.0          # une action dans Firefox (page lente comprise)
 DELAI_AUTORISATION = 120.0   # le temps de cliquer « Autoriser » dans Firefox
 TAILLE_MAX_VERS_FIREFOX = 1_000_000   # Firefox refuse les messages du pont au-delà de 1 Mo
-DELAI_ATTENTE_HOTE = 45.0    # installer : le temps que Firefox lance l'hôte (il réessaie toutes les 10 s)
+DELAI_ATTENTE_HOTE = 90.0    # installer : le temps que Firefox lance l'hôte (fenêtre du système comprise pour un Snap)
 
 # Boucle locale : port fixe, puis 3 de repli si un autre programme le tient
 # déjà (l'extension les essaie dans le même ordre). Zone non attribuée par
@@ -162,8 +163,8 @@ def dossiers_hotes_firefox() -> list[Path]:
 
     - ~/.mozilla/native-messaging-hosts : lu par Firefox classique, par le
       Firefox Snap d'Ubuntu (via le portail, qui lit CE dossier, jamais
-      ~/snap) et par le Firefox Flatpak (via xdg-native-messaging-proxy).
-      Créé même si ~/.mozilla n'existe pas (cas du Snap).
+      ~/snap), par Floorp et Zen, et par tous les Flatpak passés par
+      xdg-native-messaging-proxy. Créé même si ~/.mozilla n'existe pas.
     - ~/.config/mozilla/native-messaging-hosts : lu en priorité à partir de
       Firefox 164 (rangement XDG) ; sans effet avant.
     """
@@ -171,6 +172,83 @@ def dossiers_hotes_firefox() -> list[Path]:
         Path.home() / ".mozilla" / "native-messaging-hosts",
         dossier_xdg("XDG_CONFIG_HOME", ".config") / "mozilla" / "native-messaging-hosts",
     ]
+
+
+def variantes() -> list[dict]:
+    """Les variantes de Firefox connues : où sont leurs profils, où elles
+    cherchent les hôtes natifs, et si elles sont enfermées (Flatpak : elles
+    ne lancent le pont qu'avec xdg-native-messaging-proxy, réglé à la main ;
+    sinon, boucle locale). Sources vérifiées le 11/12/2026 (code de chacune)."""
+    m, c, app = Path.home(), dossier_xdg("XDG_CONFIG_HOME", ".config"), Path.home() / ".var" / "app"
+    firefox = dossiers_hotes_firefox()
+    return [
+        {"nom": "Firefox", "profils": [m / ".mozilla/firefox", c / "mozilla/firefox"], "hotes": firefox},
+        {"nom": "Firefox Snap", "profils": [m / "snap/firefox/common/.mozilla/firefox"], "hotes": firefox},
+        {"nom": "Firefox Flatpak", "confine": True, "hotes": firefox,
+         "profils": [app / "org.mozilla.firefox/.mozilla/firefox", app / "org.mozilla.firefox/config/mozilla/firefox"]},
+        # LibreWolf lit son dossier puis ~/.mozilla (depuis 06/2025) : son dossier suffit
+        {"nom": "LibreWolf", "profils": [m / ".librewolf", c / "librewolf/librewolf"],
+         "hotes": [m / ".librewolf/native-messaging-hosts"]},
+        {"nom": "LibreWolf Flatpak", "confine": True, "hotes": firefox,
+         "profils": [app / "io.gitlab.librewolf-community/.librewolf"]},
+        {"nom": "Floorp", "profils": [m / ".floorp", c / "floorp"], "hotes": firefox},
+        {"nom": "Floorp Flatpak", "confine": True, "hotes": firefox,
+         "profils": [app / "one.ablaze.floorp/.floorp", app / "one.ablaze.floorp/config/floorp"]},
+        {"nom": "Zen", "profils": [m / ".zen", c / "zen"], "hotes": firefox},
+        {"nom": "Zen Flatpak", "confine": True, "hotes": firefox,
+         "profils": [app / "app.zen_browser.zen/.zen", app / "app.zen_browser.zen/config/zen"]},
+        # Waterfox ne lit QUE son dossier
+        {"nom": "Waterfox", "profils": [m / ".waterfox"], "hotes": [m / ".waterfox/native-messaging-hosts"]},
+        {"nom": "Waterfox Flatpak", "confine": True, "hotes": firefox,
+         "profils": [app / "net.waterfox.waterfox/.waterfox"]},
+    ]
+
+
+def goupil_dans(racine: Path) -> bool:
+    """Goupil est-il installé dans un des profils rangés sous cette racine ?"""
+    for liste in itertools.islice(racine.glob("*/extensions.json"), 50):
+        try:
+            if ID_EXTENSION in liste.read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            continue
+    return any(racine.glob(f"*/extensions/{ID_EXTENSION}.xpi"))
+
+
+def variantes_trouvees() -> list[tuple[dict, bool]]:
+    """Les variantes présentes sur ce compte (un dossier de profils existe),
+    et pour chacune : Goupil y est-il installé ?"""
+    trouvees = []
+    for v in variantes():
+        racines = [r for r in v["profils"] if r.is_dir()]
+        if racines:
+            trouvees.append((v, any(goupil_dans(r) for r in racines)))
+    return trouvees
+
+
+def dossiers_hotes_a_declarer() -> list[Path]:
+    """Seulement les variantes où Goupil est installé. Si on ne le trouve
+    nulle part (profil ailleurs, extension temporaire…) : Firefox, comme avant."""
+    dossiers: list[Path] = []
+    for v, avec_goupil in variantes_trouvees():
+        if avec_goupil:
+            dossiers += [d for d in v["hotes"] if d not in dossiers]
+    if not dossiers:
+        dire("ℹ️  Goupil n'apparaît dans aucun profil de Firefox (ni LibreWolf, Floorp, Zen, Waterfox) :")
+        dire("   je le déclare à Firefox par défaut.")
+        dossiers = dossiers_hotes_firefox()
+    return dossiers
+
+
+def variantes_sans_trajet_direct() -> list[str]:
+    return [v["nom"] for v, avec_goupil in variantes_trouvees() if avec_goupil and v.get("confine")]
+
+
+def tous_dossiers_hotes() -> list[Path]:
+    dossiers: list[Path] = []
+    for v in variantes():
+        dossiers += [d for d in v["hotes"] if d not in dossiers]
+    return dossiers
 
 
 # ---------------------------------------------------------------------------
@@ -1701,15 +1779,30 @@ def role_mcp() -> None:
 # =============================================================================
 #  « installer », « etat », « desinstaller »
 # =============================================================================
+def version_de(chemin: Path) -> tuple:
+    """« 2.1.335 » → (2, 1, 335), pour trier les CLI embarquées par version."""
+    morceaux = []
+    for m in chemin.name.split("."):
+        morceaux.append(int(m) if m.isdigit() else -1)
+    return tuple(morceaux)
+
+
 def trouver_claude() -> Optional[str]:
-    """La commande « claude » de Claude Code, même hors du PATH."""
+    """La commande « claude » de Claude Code : celle du système d'abord, sinon
+    celle qu'embarque Claude Desktop (onglet Code), la plus récente. Elle
+    écrit dans ~/.claude.json, que lisent la CLI ET l'onglet Code."""
     candidats = [shutil.which("claude"),
                  str(Path.home() / ".local" / "bin" / "claude"),
                  str(Path.home() / ".claude" / "local" / "claude")]
     for c in candidats:
         if c and os.path.isabs(c) and os.access(c, os.X_OK):
             return c
-    return None
+    embarquees = []
+    for base in dossiers_claude_desktop():
+        for c in (base / "claude-code").glob("*/*/claude"):
+            if os.access(c, os.X_OK):
+                embarquees.append((version_de(c.parent.parent), str(c)))
+    return max(embarquees)[1] if embarquees else None
 
 
 def claude_cmd(claude: str, *arguments: str) -> subprocess.CompletedProcess:
@@ -1730,15 +1823,118 @@ def entree_claude(claude: str) -> Optional[bool]:
     return "goupil" in r.stdout.lower()
 
 
+def dossiers_claude_desktop() -> list[Path]:
+    """Les dossiers de Claude Desktop : appli installée (~/.config/Claude) et
+    applis Flatpak (~/.var/app/<id>/config/Claude). Seulement ceux où
+    Claude Desktop a déjà tourné (config.json présent)."""
+    bases = [dossier_xdg("XDG_CONFIG_HOME", ".config") / "Claude", Path.home() / ".config" / "Claude"]
+    bases += sorted((Path.home() / ".var" / "app").glob("*/config/Claude"))
+    vus, trouves = set(), []
+    for b in bases:
+        try:
+            infos = b.stat()
+        except OSError:
+            continue
+        if (infos.st_dev, infos.st_ino) in vus or not (b / "config.json").is_file():
+            continue
+        vus.add((infos.st_dev, infos.st_ino))
+        trouves.append(b)
+    return trouves
+
+
+def configs_mcp() -> list[tuple[str, Path]]:
+    """Les fichiers de configuration MCP à tenir à jour : (nom affiché, chemin)."""
+    configs = [(f"Claude Desktop ({b.parent.parent.name if '.var' in b.parts else 'appli'})",
+                b / "claude_desktop_config.json") for b in dossiers_claude_desktop()]
+    return configs
+
+
+def est_goupil(entree: Any) -> bool:
+    return "goupil" in json.dumps(entree).lower()
+
+
+def lire_json(chemin: Path) -> Optional[dict]:
+    """Le contenu d'une config JSON ({} si le fichier n'existe pas), ou None
+    s'il est illisible (on n'y touche alors pas)."""
+    try:
+        donnees = json.loads(chemin.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(donnees, dict) or not isinstance(donnees.get("mcpServers", {}), dict):
+        return None
+    return donnees
+
+
+def ecrire_json(chemin: Path, donnees: dict) -> None:
+    """Réécrit une config en gardant ses droits (0600 si nouvelle). La toute
+    première version, d'avant Goupil, est gardée à côté (.avant-goupil)."""
+    try:
+        mode = stat.S_IMODE(chemin.stat().st_mode)
+        sauvegarde = chemin.with_name(chemin.name + ".avant-goupil")
+        if not sauvegarde.exists():
+            ecrire_fichier(sauvegarde, chemin.read_text(encoding="utf-8"), mode)
+    except FileNotFoundError:
+        mode = 0o600
+    ecrire_fichier(chemin, json.dumps(donnees, indent=2, ensure_ascii=False) + "\n", mode)
+
+
+def enregistrer_json(chemin: Path, commande: list[str], avec_type: bool) -> str:
+    """Pose l'entrée « firefox » dans une config MCP. Renvoie « ajoute »,
+    « deja », « autre » (un AUTRE programme : on n'y touche pas) ou
+    « illisible »."""
+    donnees = lire_json(chemin)
+    if donnees is None:
+        return "illisible"
+    serveurs = donnees.setdefault("mcpServers", {})
+    voulue = {"type": "stdio"} if avec_type else {}
+    voulue.update({"command": commande[0], "args": commande[1:]})
+    actuelle = serveurs.get(NOM_MCP)
+    if actuelle is not None and not est_goupil(actuelle):
+        return "autre"
+    if actuelle == voulue:
+        return "deja"
+    serveurs[NOM_MCP] = voulue
+    ecrire_json(chemin, donnees)
+    return "ajoute"
+
+
+def retirer_json(chemin: Path) -> bool:
+    donnees = lire_json(chemin)
+    if not donnees or not est_goupil(donnees.get("mcpServers", {}).get(NOM_MCP, "")):
+        return False
+    del donnees["mcpServers"][NOM_MCP]
+    ecrire_json(chemin, donnees)
+    return True
+
+
 def interpreteur() -> str:
     """Le Python du système, en chemin absolu : le pont installé ne doit pas
     dépendre d'un environnement passager (venv, pipx, uv, nix-shell)."""
-    if os.access("/usr/bin/python3", os.X_OK):
-        return "/usr/bin/python3"
+    for chemin in ("/usr/bin/python3", "/run/current-system/sw/bin/python3"):
+        if os.access(chemin, os.X_OK):
+            return chemin
     trouve = shutil.which("python3")
     if trouve and os.path.isabs(trouve):
         return trouve
     return sys.executable
+
+
+def dans_flatpak() -> bool:
+    return os.path.exists("/.flatpak-info")
+
+
+def systeme_joignable() -> bool:
+    """Dans un bac à sable Flatpak : a-t-on le droit de lancer un programme
+    sur le système (flatpak-spawn --host) ?"""
+    if not shutil.which("flatpak-spawn"):
+        return False
+    try:
+        return subprocess.run(["flatpak-spawn", "--host", "true"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def ecrire_fichier(chemin: Path, contenu: str, mode: int) -> None:
@@ -1757,6 +1953,57 @@ def ecrire_fichier(chemin: Path, contenu: str, mode: int) -> None:
     os.replace(provisoire, chemin)
 
 
+def lanceur_mcp(python: str, script: Path) -> str:
+    """Le lanceur du serveur MCP, le même pour tous les clients Claude. Un
+    client dans un bac à sable Flatpak (Claude Desktop en Flatpak, son
+    onglet Code) ne voit ni le Python du système ni la prise de Firefox :
+    s'il en a le droit, le pont tourne alors sur le système."""
+    py, sc = shlex.quote(python), shlex.quote(str(script))
+    return ("#!/bin/sh\n"
+            "# Goupil : serveur MCP « firefox », lancé par Claude (CLI, Desktop, Flatpak)\n"
+            "if [ -f /.flatpak-info ] && flatpak-spawn --host true 2>/dev/null; then\n"
+            f"  exec flatpak-spawn --host --watch-bus {py} {sc} mcp\n"
+            "fi\n"
+            f"if [ -x {py} ]; then exec {py} {sc} mcp; fi\n"
+            f"exec python3 {sc} mcp\n")
+
+
+# --- Le portail WebExtensions (Firefox Snap d'Ubuntu) ------------------------
+#  Firefox Snap demande au système de lancer le pont. La première fois, le
+#  système (pas Firefox) demande « Autoriser Firefox à lancer goupil ? ». Un
+#  refus est retenu pour toujours, sans rien dire : on le détecte ici.
+MAGASIN = ["--dest", "org.freedesktop.impl.portal.PermissionStore",
+           "--object-path", "/org/freedesktop/impl/portal/PermissionStore"]
+
+
+def firefox_snap() -> bool:
+    return os.path.exists("/snap/bin/firefox") or (Path.home() / "snap" / "firefox").is_dir()
+
+
+def refus_portail() -> list[str]:
+    """Les applis (« snap.firefox »…) à qui le portail a refusé de lancer Goupil."""
+    if not shutil.which("gdbus"):
+        return []
+    try:
+        r = subprocess.run(["gdbus", "call", "--session", *MAGASIN, "--method",
+                            "org.freedesktop.impl.portal.PermissionStore.Lookup", "webextensions", NOM_HOTE],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    # Réponse du genre : ({'snap.firefox': ['no']}, <byte 0x00>)
+    return [appli for appli, rep in re.findall(r"'([^']+)': \['(yes|no|ask)'\]", r.stdout) if rep == "no"]
+
+
+def effacer_refus_portail(appli: str) -> bool:
+    try:
+        return subprocess.run(["gdbus", "call", "--session", *MAGASIN, "--method",
+                               "org.freedesktop.impl.portal.PermissionStore.DeletePermission",
+                               "webextensions", NOM_HOTE, appli],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def installer(sans_claude: bool) -> int:
     if not sys.platform.startswith("linux"):
         dire("❌ Goupil ne s'installe pour l'instant que sous Linux (Windows et macOS : bientôt).")
@@ -1764,9 +2011,24 @@ def installer(sans_claude: bool) -> int:
     if os.geteuid() == 0:
         dire("❌ Pas en administrateur (root) : lance l'installation sous ton compte habituel.")
         return 1
+    source = Path(__file__).resolve()
+    if dans_flatpak():
+        # Lancé depuis un bac à sable (Claude Desktop en Flatpak) : Firefox, lui,
+        # lancera le pont sur le système. On s'y installe donc, depuis le système.
+        if systeme_joignable() and Path.home() in source.parents:
+            dire("ℹ️  Lancé depuis un bac à sable Flatpak : je continue sur le système.")
+            arguments = ["installer"] + (["--sans-claude"] if sans_claude else [])
+            try:
+                os.execvp("flatpak-spawn", ["flatpak-spawn", "--host", "--watch-bus",
+                                            "python3", str(source), *arguments])
+            except OSError as e:
+                dire(f"⚠️  Impossible de passer sur le système ({e}) : je continue ici.")
+        dire("⚠️  Lancé depuis un bac à sable Flatpak sans accès au système : Firefox ne pourra")
+        dire("   peut-être pas lancer le pont lui-même ; la boucle locale prendra le relais.")
     dossier = dossier_installation()
     script = dossier / "goupil.py"
     lanceur = dossier / "goupil-hote"
+    lanceur_claude = dossier / "goupil-mcp"
     python = interpreteur()
     if python.startswith("/nix/store/") or sys.prefix != sys.base_prefix:
         dire(f"⚠️  Python pris dans un environnement passager ({python}) : si celui-ci disparaît,")
@@ -1775,16 +2037,16 @@ def installer(sans_claude: bool) -> int:
     # 1. Le pont, copié à demeure. Le prompt le télécharge sous « goupil.py.new »
     #    et ne le lance qu'une fois l'empreinte vérifiée : on le met en place
     #    ici, puis on efface le fichier téléchargé.
-    source = Path(__file__).resolve()
     if source != script.resolve():
         ecrire_fichier(script, source.read_text(), 0o755)
         if source.name == "goupil.py.new":   # le fichier vérifié par le prompt, désormais inutile
             source.unlink()
-    # Lanceur pour Firefox, chemins absolus et protégés pour le shell
+    # Lanceurs, chemins absolus et protégés pour le shell : pour Firefox, et pour Claude
     ecrire_fichier(lanceur, f'#!/bin/sh\nexec {shlex.quote(python)} {shlex.quote(str(script))} hote "$@"\n', 0o755)
+    ecrire_fichier(lanceur_claude, lanceur_mcp(python, script), 0o755)
     dire(f"✅ Pont installé : {script}")
 
-    # 2. Déclaration à Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme »
+    # 2. Déclaration aux Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme »
     manifeste = json.dumps({
         "name": NOM_HOTE,
         "description": "Goupil : pont entre Claude et Firefox",
@@ -1792,50 +2054,80 @@ def installer(sans_claude: bool) -> int:
         "type": "stdio",
         "allowed_extensions": [ID_EXTENSION],
     }, indent=2) + "\n"
-    for d in dossiers_hotes_firefox():
+    for d in dossiers_hotes_a_declarer():
         ecrire_fichier(d / f"{NOM_HOTE}.json", manifeste, 0o644)
         dire(f"✅ Déclaré à Firefox : {d / (NOM_HOTE + '.json')}")
+    for variante in variantes_sans_trajet_direct():
+        dire(f"ℹ️  {variante} : il ne peut pas lancer le pont lui-même, il passera par la boucle locale.")
 
-    # 3. Enregistrement dans Claude Code
-    commande = [python, str(script), "mcp"]
-    claude = None if sans_claude else trouver_claude()
-    if claude:
-        existante = entree_claude(claude)
-        if existante is False:
-            dire(f"⚠️  Claude Code a déjà un serveur « {NOM_MCP} » qui n'est pas Goupil : je n'y touche pas.")
-            claude = None
-        else:
-            if existante:   # ancienne entrée de Goupil (la 0.2 passait par HTTP)
-                claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
-            r = claude_cmd(claude, "add", "--scope", "user", NOM_MCP, "--", *commande)
-            if r.returncode == 0:
-                dire(f"✅ Enregistré dans Claude Code (serveur « {NOM_MCP} »)")
-            else:
-                dire(f"⚠️  Claude Code a refusé l'enregistrement : {r.stderr.strip()}")
-                claude = None
-    if not claude:
-        dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
-        dire(f"   claude mcp add --scope user {NOM_MCP} -- " + " ".join(shlex.quote(m) for m in commande))
+    # 3. Enregistrement dans chaque client Claude (même lanceur pour tous)
+    enregistrer_dans_claude(str(lanceur_claude), sans_claude)
 
     # 4. Ton accord, dans Firefox
-    dire("⏳ Si une fenêtre Goupil s'ouvre dans Firefox, clique « Autoriser »")
+    refus = refus_portail() if firefox_snap() else []
+    for appli in refus:
+        # Relancer l'installation, c'est vouloir ce branchement : on efface l'ancien refus
+        if effacer_refus_portail(appli):
+            dire(f"ℹ️  Un ancien refus du système pour {appli} a été effacé. Redémarre Firefox maintenant :")
+            dire("   la question reviendra tout de suite (sinon, Firefox peut attendre quelques minutes).")
+    if firefox_snap():
+        dire("⏳ Firefox Snap : une fenêtre du SYSTÈME (pas de Firefox) va demander si Firefox peut")
+        dire("   lancer « goupil ». Clique « Autoriser » à la souris (la touche Entrée refuse).")
+    dire("⏳ Puis une fenêtre Goupil s'ouvre dans Firefox : clique « Autoriser »")
     dire("   (Firefox doit être ouvert ; si rien ne se passe, redémarre Firefox).")
     accueil = attendre_accord()
     if accueil is None:
         return 1
     if accueil.get("boucle"):
-        dire("ℹ️  Firefox n'a pas lancé le pont lui-même : c'est normal pour un Firefox en Flatpak ou")
-        dire("   en Snap (ou si Firefox est fermé). Goupil passera par la boucle locale (127.0.0.1).")
-        dire("🦊 Terminé. Relance Claude Code (ou tape /mcp), Firefox ouvert, puis demande une action")
-        dire("   Firefox : la première fois, un code s'affiche ici et dans Firefox, à comparer avant")
-        dire("   de cliquer « Autoriser ».")
+        dire("ℹ️  Firefox n'a pas lancé le pont lui-même (Firefox en Flatpak, Snap dont le système a")
+        dire("   refusé ou pas encore autorisé le lancement, ou Firefox fermé). Pas grave : Goupil")
+        dire("   passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
+        dire("🦊 Terminé. Relance Claude (ou tape /mcp), Firefox ouvert, puis demande une action")
+        dire("   Firefox : la première fois, Claude te donne un code à taper dans une fenêtre de")
+        dire("   Firefox, qui t'en donne un autre à lui transmettre.")
         return 0
     dire("✅ Autorisé dans Firefox.")
     if accueil.get("version") != VERSION:
         dire(f"⚠️  Firefox fait encore tourner l'ancien pont ({accueil.get('version')}) :")
         dire("   redémarre Firefox pour passer au nouveau.")
-    dire("🦊 Terminé. Relance Claude Code (ou tape /mcp) : les outils Firefox apparaissent.")
+    dire("🦊 Terminé. Relance Claude (ou tape /mcp) : les outils Firefox apparaissent.")
     return 0
+
+
+def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> None:
+    """Le serveur « firefox » dans chaque client Claude trouvé. Claude Code
+    (CLI et onglet Code de Claude Desktop : ~/.claude.json) par sa propre
+    commande « claude mcp add », ou à la main si elle est introuvable ; la
+    conversation de Claude Desktop par son claude_desktop_config.json."""
+    if sans_claude:
+        dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
+        dire(f"   claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
+        return
+    claude = trouver_claude()
+    if claude:
+        existante = entree_claude(claude)
+        if existante is False:
+            dire(f"⚠️  Claude Code a déjà un serveur « {NOM_MCP} » qui n'est pas Goupil : je n'y touche pas.")
+        else:
+            if existante:   # ancienne entrée de Goupil : on la remplace
+                claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
+            r = claude_cmd(claude, "add", "--scope", "user", NOM_MCP, "--", lanceur)
+            dire(f"✅ Enregistré dans Claude Code (serveur « {NOM_MCP} »)" if r.returncode == 0
+                 else f"⚠️  Claude Code a refusé l'enregistrement : {r.stderr.strip()}")
+    elif (Path.home() / ".claude.json").is_file():   # Claude Code a déjà tourné, sans commande trouvée
+        afficher_enregistrement("Claude Code", Path.home() / ".claude.json",
+                                enregistrer_json(Path.home() / ".claude.json", [lanceur], True))
+    for nom, chemin in configs_mcp():
+        afficher_enregistrement(nom, chemin, enregistrer_json(chemin, [lanceur], False))
+
+
+def afficher_enregistrement(nom: str, chemin: Path, resultat: str) -> None:
+    sauvegarde = chemin.with_name(chemin.name + ".avant-goupil")
+    dire({"ajoute": f"✅ Enregistré dans {nom} ({chemin}"
+                    + (f" ; version d'avant Goupil : {sauvegarde.name})" if sauvegarde.exists() else ")"),
+          "deja": f"✅ Déjà enregistré dans {nom}",
+          "autre": f"⚠️  {nom} a déjà un serveur « {NOM_MCP} » qui n'est pas Goupil : je n'y touche pas.",
+          "illisible": f"⚠️  {chemin} est illisible : je n'y touche pas."}[resultat])
 
 
 def attendre_accord() -> Optional[dict]:
@@ -1877,25 +2169,44 @@ def etat() -> int:
     script = dossier_installation() / "goupil.py"
     if script.exists():
         print(f"✅ Pont installé : {script}")
-        for m in (d / f"{NOM_HOTE}.json" for d in dossiers_hotes_firefox()):
-            print(("✅" if m.exists() else "❌") + f" Déclaré à Firefox : {m}")
     else:
         # Pont fourni par un paquet (NixOS…) : c'est le paquet qui le déclare à Firefox
         print(f"ℹ️  Pont lancé depuis {Path(__file__).resolve()} (pas d'installation dans {script.parent})")
+    for v, avec_goupil in variantes_trouvees():
+        declare = all((d / f"{NOM_HOTE}.json").exists() for d in v["hotes"])
+        if not avec_goupil:
+            print(f"ℹ️  {v['nom']} : Goupil pas installé")
+        elif v.get("confine"):
+            print(f"ℹ️  {v['nom']} : Goupil installé ; passe par la boucle locale (sauf proxy de native messaging réglé)")
+        else:
+            print(("✅" if declare else "❌") + f" {v['nom']} : Goupil installé, pont "
+                  + ("déclaré" if declare else "PAS déclaré (relance l'installation)"))
+    for appli in (refus_portail() if firefox_snap() else []):
+        print(f"❌ Le système a refusé à {appli} de lancer le pont : relance l'installation (elle "
+              "efface ce refus) puis clique « Autoriser »")
     claude = trouver_claude()
     if claude:
         entree = entree_claude(claude)
         print({True: "✅ Enregistré dans Claude Code", None: "❌ Pas enregistré dans Claude Code",
                False: "⚠️  Le serveur « firefox » de Claude Code n'est pas Goupil"}[entree] + f" (« {NOM_MCP} »)")
+    elif (Path.home() / ".claude.json").is_file():
+        entree = (lire_json(Path.home() / ".claude.json") or {}).get("mcpServers", {}).get(NOM_MCP)
+        print(("✅ Enregistré" if entree and est_goupil(entree) else "❌ Pas enregistré")
+              + " dans Claude Code (~/.claude.json ; commande « claude » introuvable)")
     else:
         print("ℹ️  Claude Code introuvable (commande « claude »)")
+    for nom, chemin in configs_mcp():
+        entree = (lire_json(chemin) or {}).get("mcpServers", {}).get(NOM_MCP)
+        print(("✅ Enregistré dans " if entree and est_goupil(entree) else "❌ Pas enregistré dans ") + nom)
     print(("✅" if lire_autorisation() else "❌") + " Autorisé dans Firefox (trajet direct)")
     hote = etat_hote()
     print({"ok": "✅ Trajet direct : Firefox ouvert, extension connectée et autorisée",
            "absent": "❌ Trajet direct : Firefox fermé, en Flatpak ou Snap, extension en pause, ou pont pas "
                      "encore déclaré (redémarrer Firefox)",
            "refuse": "❌ Trajet direct : Firefox joignable mais connexion pas autorisée (relancer « installer »)"}[hote])
-    print(("✅" if lire_cle_boucle() else "❌") + f" Appairé par la boucle locale ({fichier_cle_boucle()})")
+    print(("✅" if lire_cle_boucle() else "ℹ️ " if hote == "ok" else "❌")
+          + f" Appairé par la boucle locale ({fichier_cle_boucle()})"
+          + (" : inutile tant que le trajet direct marche" if hote == "ok" and not lire_cle_boucle() else ""))
     boucle = etat_boucle()
     print({"pret": "✅ Boucle locale : Firefox branché et reconnu",
            "non-appaire": "⚠️  Boucle locale : Firefox branché mais pas appairé (demande une action Firefox à Claude)",
@@ -1928,7 +2239,7 @@ def retirer_dossier_vide(dossier: Path) -> None:
 
 
 def desinstaller() -> int:
-    for d in dossiers_hotes_firefox():
+    for d in tous_dossiers_hotes():
         for nom in (f"{NOM_HOTE}.json", f"{NOM_HOTE}.json.tmp"):
             if (d / nom).exists():
                 (d / nom).unlink()
@@ -1940,6 +2251,11 @@ def desinstaller() -> int:
         r = claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
         dire(f"🗑️  Retiré de Claude Code (« {NOM_MCP} »)" if r.returncode == 0
              else f"⚠️  Claude Code n'a pas pu retirer « {NOM_MCP} » : {r.stderr.strip()}")
+    elif not claude and retirer_json(Path.home() / ".claude.json"):
+        dire(f"🗑️  Retiré de Claude Code (« {NOM_MCP} »)")
+    for nom, chemin in configs_mcp():
+        if retirer_json(chemin):
+            dire(f"🗑️  Retiré de {nom} (« {NOM_MCP} »)")
     # Les secrets, ceux d'aujourd'hui et ceux de la 0.2 (jeton, cle-extension),
     # dans les deux dossiers possibles (~/.config/goupil et $XDG_CONFIG_HOME/goupil)
     dossiers = sorted({fichier_autorisation().parent, fichier_cle_boucle().parent})

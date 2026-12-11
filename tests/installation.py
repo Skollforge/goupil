@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  installation.py — test de ce que pose « installer », sans Firefox
+#
+#  Tout se passe dans une maison temporaire (HOME détourné) :
+#    - variantes de Firefox : le pont n'est déclaré qu'à celles où Goupil
+#      est installé (Waterfox dans son propre dossier), Firefox par défaut ;
+#    - configs MCP (Claude Desktop, ~/.claude.json) : ajout, rien à refaire,
+#      ~/.claude.json jamais créé sans Claude Code,
+#      entrée étrangère jamais touchée, fichier illisible laissé tel quel,
+#      sauvegarde d'avant Goupil, droits gardés, retrait ;
+#    - la CLI embarquée par Claude Desktop est trouvée (la plus récente) ;
+#    - le lanceur goupil-mcp : chemins protégés pour le shell.
+#  Usage : python3 tests/installation.py
+# =============================================================================
+import atexit
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parent.parent
+MAISON = Path(tempfile.mkdtemp(prefix="goupil-installation-"))
+atexit.register(shutil.rmtree, MAISON, True)
+os.environ.update(HOME=str(MAISON), XDG_CONFIG_HOME=str(MAISON / ".config"),
+                  XDG_DATA_HOME=str(MAISON / ".local/share"), PATH="/nonexistent")
+spec = importlib.util.spec_from_file_location("goupil", RACINE / "pont" / "goupil.py")
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+g.dire = lambda *m: None   # silence
+echecs = 0
+
+
+def verifier(nom, condition, detail=""):
+    global echecs
+    print(("OK    " if condition else "ÉCHEC ") + nom + (f"  → {detail}" if not condition and detail else ""))
+    if not condition:
+        echecs += 1
+
+
+def profil(racine, avec_goupil):
+    d = MAISON / racine / "abcd.default"
+    d.mkdir(parents=True, exist_ok=True)
+    ids = [g.ID_EXTENSION] if avec_goupil else ["autre@exemple.org"]
+    (d / "extensions.json").write_text(json.dumps({"addons": [{"id": i} for i in ids]}))
+
+
+# --- Variantes -----------------------------------------------------------------
+verifier("aucune variante : Firefox par défaut", g.dossiers_hotes_a_declarer() == g.dossiers_hotes_firefox())
+profil(".mozilla/firefox", False)
+profil(".waterfox", True)
+profil(".var/app/org.mozilla.firefox/.mozilla/firefox", True)
+dossiers = g.dossiers_hotes_a_declarer()
+verifier("Waterfox (avec Goupil) déclaré dans ~/.waterfox", MAISON / ".waterfox/native-messaging-hosts" in dossiers)
+verifier("Firefox Flatpak (avec Goupil) : dossiers ~/.mozilla (proxy)",
+         MAISON / ".mozilla/native-messaging-hosts" in dossiers)
+verifier("LibreWolf absent : pas déclaré", MAISON / ".librewolf/native-messaging-hosts" not in dossiers)
+verifier("Firefox Flatpak signalé (boucle locale)", g.variantes_sans_trajet_direct() == ["Firefox Flatpak"])
+trouvees = {v["nom"]: avec for v, avec in g.variantes_trouvees()}
+verifier("variantes trouvées", trouvees == {"Firefox": False, "Waterfox": True, "Firefox Flatpak": True}, trouvees)
+verifier("désinstallation : tous les dossiers connus",
+         {MAISON / ".waterfox/native-messaging-hosts", MAISON / ".librewolf/native-messaging-hosts"}
+         <= set(g.tous_dossiers_hotes()))
+
+# --- Configs MCP ---------------------------------------------------------------
+desktop = MAISON / ".var/app/com.exemple.Claude/config/Claude"
+desktop.mkdir(parents=True)
+(desktop / "config.json").write_text("{}")
+cfg = desktop / "claude_desktop_config.json"
+cfg.write_text(json.dumps({"preferences": {"x": 1}, "mcpServers": {"ha": {"command": "ha"}}}))
+os.chmod(cfg, 0o600)
+(MAISON / ".config/Claude").mkdir(parents=True)   # dossier sans config.json : pas un Claude Desktop
+verifier("Claude Desktop Flatpak trouvé (et lui seul)", [c for _, c in g.configs_mcp()] == [cfg], g.configs_mcp())
+lanceur = str(MAISON / ".local/share/goupil/goupil-mcp")
+verifier("ajout", g.enregistrer_json(cfg, [lanceur], False) == "ajoute")
+contenu = json.loads(cfg.read_text())
+verifier("entrée posée, le reste intact", contenu["mcpServers"]["firefox"] == {"command": lanceur, "args": []}
+         and contenu["preferences"] == {"x": 1} and "ha" in contenu["mcpServers"], contenu)
+verifier("droits gardés (0600)", stat.S_IMODE(cfg.stat().st_mode) == 0o600)
+sauvegarde = cfg.with_name(cfg.name + ".avant-goupil")
+verifier("sauvegarde d'avant Goupil", "firefox" not in json.loads(sauvegarde.read_text())["mcpServers"])
+verifier("rien à refaire", g.enregistrer_json(cfg, [lanceur], False) == "deja")
+verifier("sauvegarde gardée telle quelle au 2e passage",
+         "firefox" not in json.loads(sauvegarde.read_text())["mcpServers"])
+etranger = MAISON / "etranger.json"
+etranger.write_text(json.dumps({"mcpServers": {"firefox": {"command": "autre-programme"}}}))
+verifier("entrée étrangère : pas touchée", g.enregistrer_json(etranger, [lanceur], False) == "autre"
+         and json.loads(etranger.read_text())["mcpServers"]["firefox"]["command"] == "autre-programme")
+casse = MAISON / "casse.json"
+casse.write_text("{pas du json")
+verifier("fichier illisible : pas touché", g.enregistrer_json(casse, [lanceur], False) == "illisible"
+         and casse.read_text() == "{pas du json")
+claude_json = MAISON / ".claude.json"
+g.enregistrer_dans_claude(lanceur, False)
+verifier("pas de Claude Code : ~/.claude.json pas créé", not claude_json.exists())
+verifier("~/.claude.json créé avec type stdio", g.enregistrer_json(claude_json, [lanceur], True) == "ajoute"
+         and json.loads(claude_json.read_text())["mcpServers"]["firefox"]["type"] == "stdio")
+verifier("retrait", g.retirer_json(cfg) and "firefox" not in json.loads(cfg.read_text())["mcpServers"])
+verifier("retrait d'une entrée étrangère refusé", not g.retirer_json(etranger))
+
+# --- CLI embarquée -------------------------------------------------------------
+for version in ("2.1.99", "2.1.335", "2.1.4"):
+    c = desktop / "claude-code" / version / "abc" / "claude"
+    c.parent.mkdir(parents=True)
+    c.write_text("#!/bin/sh\n")
+    c.chmod(0o755)
+verifier("CLI embarquée la plus récente", g.trouver_claude() == str(desktop / "claude-code/2.1.335/abc/claude"),
+         g.trouver_claude())
+
+# --- Lanceur -------------------------------------------------------------------
+texte = g.lanceur_mcp("/usr/bin/python3", Path("/home/a b/goupil.py"))
+verifier("lanceur : chemin protégé", "'/home/a b/goupil.py' mcp" in texte and "flatpak-spawn --host --watch-bus" in texte)
+
+if echecs:
+    sys.exit(1)
