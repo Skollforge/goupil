@@ -142,7 +142,7 @@ async function essayerBoucle() {
   }
 }
 
-// Quelqu'un écoute-t-il sur ce port ? (La porte répond 403 à un simple GET.)
+// Quelqu'un écoute-t-il sur ce port ? (La porte répond 204 à un simple GET.)
 async function porteOuverte(port) {
   try {
     await fetch(`http://127.0.0.1:${port}/`, { cache: "no-store", credentials: "omit",
