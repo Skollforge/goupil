@@ -9,7 +9,8 @@
 #      ~/.claude.json jamais créé sans Claude Code, pas de copie, lien refusé,
 #      appli Flatpak qui imite Claude Desktop ignorée, sa « CLI » jamais lancée,
 #      entrée étrangère jamais touchée, fichier illisible laissé tel quel,
-#      droits gardés, retrait ;
+#      droits gardés, retrait ; tube nommé, dossier en lien, fichier démesuré ;
+#      entrée de Claude Code lue d'après « claude mcp get » ;
 #    - la CLI embarquée par Claude Desktop installé est trouvée (la plus récente) ;
 #    - le lanceur goupil-mcp : chemins protégés pour le shell.
 #  Usage : python3 tests/installation.py
@@ -116,6 +117,47 @@ verifier("~/.claude.json créé avec type stdio", g.enregistrer_json(claude_json
          and json.loads(claude_json.read_text())["mcpServers"]["firefox"]["type"] == "stdio")
 verifier("retrait", g.retirer_json(cfg) and "firefox" not in json.loads(cfg.read_text())["mcpServers"])
 verifier("retrait d'une entrée étrangère refusé", not g.retirer_json(etranger))
+
+fifo = MAISON / "tube.json"
+os.mkfifo(fifo)
+verifier("tube nommé à la place d'une config : refusé sans bloquer",
+         g.enregistrer_json(fifo, [lanceur], False) == "illisible")
+vrai = MAISON / "vrai-dossier"
+vrai.mkdir()
+(vrai / "c.json").write_text(json.dumps({"jeton": "SECRET"}))
+(MAISON / "dossier-lien").symlink_to(vrai)
+verifier("dossier intermédiaire en lien : refusé, rien écrit",
+         g.enregistrer_json(MAISON / "dossier-lien/c.json", [lanceur], False) == "illisible"
+         and "firefox" not in (vrai / "c.json").read_text())
+gros = MAISON / "gros.json"
+with open(gros, "wb") as f:
+    f.truncate(g.TAILLE_MAX_CONFIG + 1)
+verifier("config démesurée : refusée", g.enregistrer_json(gros, [lanceur], False) == "illisible")
+verifier("aucun fichier provisoire laissé", list(MAISON.rglob("*.tmp")) == [], list(MAISON.rglob("*.tmp")))
+
+
+def sortie_cli(commande, arguments):
+    return ("firefox:\n  Scope: User config\n  Status: ✘ Failed to connect\n  Type: stdio\n"
+            f"  Command: {commande}\n  Args: {arguments}\n  Environment:\n\n"
+            "To remove this server, run: claude mcp remove firefox -s user\n")
+
+
+class Sortie:
+    def __init__(self, code, texte):
+        self.returncode, self.stdout = code, texte
+
+
+reponses = {"lanceur": Sortie(0, sortie_cli("/h/.local/share/goupil/goupil-mcp", "")),
+            "nixos": Sortie(0, sortie_cli("goupil", "mcp")),
+            "ancien": Sortie(0, sortie_cli("/usr/bin/python3", "/h/.local/share/goupil/goupil.py mcp")),
+            "etranger": Sortie(0, sortie_cli("/opt/autre/firefox-mcp", "--goupil goupil mcp")),
+            "absent": Sortie(1, "")}
+resultats = {}
+for cas, sortie in reponses.items():
+    g.claude_cmd = lambda *a, _s=sortie: _s
+    resultats[cas] = g.entree_claude("claude")
+verifier("Claude Code : entrée reconnue d'après Command/Args (lanceur, NixOS, ancienne, étrangère, absente)",
+         resultats == {"lanceur": True, "nixos": True, "ancien": True, "etranger": False, "absent": None}, resultats)
 
 # --- CLI embarquée -------------------------------------------------------------
 verifier("jamais une CLI rangée sous ~/.var/app (appli piège)", g.trouver_claude() is None, g.trouver_claude())

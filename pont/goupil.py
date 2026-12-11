@@ -1822,8 +1822,11 @@ def entree_claude(claude: str) -> Optional[bool]:
     r = claude_cmd(claude, "get", NOM_MCP)
     if r.returncode != 0:
         return None
-    # Même règle que est_goupil : le chemin du lanceur ou du pont, pas un simple mot
-    return bool(re.search(r"/goupil/goupil(-mcp|\.py)\b|(^|[\s/])goupil mcp\b", r.stdout))
+    # Même règle que est_goupil, sur la commande et les arguments affichés
+    commande = re.search(r"^\s*Command:\s*(.+?)\s*$", r.stdout, re.MULTILINE)
+    arguments = re.search(r"^\s*Args:\s*(.*?)\s*$", r.stdout, re.MULTILINE)
+    return est_goupil({"command": commande.group(1) if commande else "",
+                       "args": arguments.group(1).split() if arguments else []})
 
 
 # Claude Desktop en Flatpak : SEULEMENT ces identifiants. Toute appli Flatpak,
@@ -1889,23 +1892,50 @@ def est_goupil(entree: Any) -> bool:
             or premier.endswith("/goupil/goupil.py"))
 
 
-def lire_config(chemin: Path) -> tuple[Optional[dict], int]:
-    """Une config JSON et ses droits : ({}, 0600) si le fichier n'existe pas,
-    (None, 0) s'il est illisible, n'est pas un fichier ordinaire à nous, ou
-    est un lien (on n'y touche alors pas : un lien posé par une appli
-    enfermée nous ferait recopier un secret chez elle)."""
+TAILLE_MAX_CONFIG = 2**26   # 64 Mo : une config Claude n'en fait que quelques centaines de Ko
+
+
+def ouvrir_dossier(dossier: Path) -> int:
+    """Ouvre le dossier d'une config SANS suivre aucun lien, depuis le dossier
+    personnel, chaque étape devant être à nous. Toute la suite (lecture,
+    écriture, renommage) passe par ce descripteur : une appli enfermée qui
+    remplacerait un dossier par un lien entre deux étapes ne peut plus nous
+    faire lire ici et écrire ailleurs. Lève OSError en cas de doute."""
+    maison = Path.home()
+    if dossier != maison and maison not in dossier.parents:
+        return os.open(dossier, os.O_RDONLY | os.O_DIRECTORY)   # hors du dossier personnel : système
+    fd = os.open(maison, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fd = os.open(chemin, os.O_RDONLY | os.O_NOFOLLOW)
+        for morceau in dossier.relative_to(maison).parts:
+            suivant = os.open(morceau, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = suivant
+            if os.fstat(fd).st_uid != os.getuid():
+                raise PermissionError(f"{dossier} : un dossier n'est pas à toi")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def lire_config(dossier_fd: int, nom: str) -> tuple[Optional[dict], int]:
+    """Une config JSON et ses droits : ({}, 0600) si le fichier n'existe pas,
+    (None, 0) s'il est illisible, trop gros, n'est pas un fichier ordinaire à
+    nous, ou est un lien (on n'y touche alors pas : un lien posé par une appli
+    enfermée nous ferait recopier un secret chez elle). O_NONBLOCK : un tube
+    nommé posé à la place ne nous bloque pas."""
+    try:
+        fd = os.open(nom, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dossier_fd)
     except FileNotFoundError:
         return {}, 0o600
     except OSError:
         return None, 0
-    with os.fdopen(fd, encoding="utf-8") as f:
+    with os.fdopen(fd, "rb") as f:
         infos = os.fstat(f.fileno())
-        if not stat.S_ISREG(infos.st_mode) or infos.st_uid != os.getuid():
+        if not stat.S_ISREG(infos.st_mode) or infos.st_uid != os.getuid() or infos.st_size > TAILLE_MAX_CONFIG:
             return None, 0
         try:
-            donnees = json.loads(f.read())
+            donnees = json.loads(f.read(TAILLE_MAX_CONFIG + 1).decode("utf-8"))
         except (OSError, ValueError):
             return None, 0
     if not isinstance(donnees, dict) or not isinstance(donnees.get("mcpServers", {}), dict):
@@ -1913,22 +1943,59 @@ def lire_config(chemin: Path) -> tuple[Optional[dict], int]:
     return donnees, stat.S_IMODE(infos.st_mode)
 
 
+def ecrire_config(dossier_fd: int, nom: str, donnees: dict, mode: int) -> None:
+    """Réécrit une config d'un coup (fichier provisoire puis renommage, dans
+    le même dossier ouvert), en gardant ses droits. Pas de copie de
+    l'ancienne : elle garderait pour toujours les jetons des autres serveurs.
+    En cas d'échec, le fichier provisoire (qui les contient) est effacé."""
+    provisoire = nom + ".goupil.tmp"
+    try:
+        os.unlink(provisoire, dir_fd=dossier_fd)
+    except FileNotFoundError:
+        pass
+    fd = os.open(provisoire, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dossier_fd)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(donnees, indent=2, ensure_ascii=False) + "\n")
+            os.fchmod(f.fileno(), mode)
+        os.replace(provisoire, nom, src_dir_fd=dossier_fd, dst_dir_fd=dossier_fd)
+    except BaseException:
+        try:
+            os.unlink(provisoire, dir_fd=dossier_fd)
+        except OSError:
+            pass
+        raise
+
+
 def lire_json(chemin: Path) -> Optional[dict]:
-    return lire_config(chemin)[0]
-
-
-def ecrire_json(chemin: Path, donnees: dict, mode: int) -> None:
-    """Réécrit une config d'un coup (fichier provisoire puis renommage), en
-    gardant ses droits. Pas de copie de l'ancienne : elle contiendrait les
-    jetons des autres serveurs, et resterait sur le disque pour toujours."""
-    ecrire_fichier(chemin, json.dumps(donnees, indent=2, ensure_ascii=False) + "\n", mode)
+    try:
+        fd = ouvrir_dossier(chemin.parent)
+    except OSError:
+        return None
+    try:
+        return lire_config(fd, chemin.name)[0]
+    finally:
+        os.close(fd)
 
 
 def enregistrer_json(chemin: Path, commande: list[str], avec_type: bool) -> str:
     """Pose l'entrée « firefox » dans une config MCP. Renvoie « ajoute »,
     « deja », « autre » (un AUTRE programme : on n'y touche pas) ou
     « illisible »."""
-    donnees, mode = lire_config(chemin)
+    try:
+        dossier_fd = ouvrir_dossier(chemin.parent)
+    except OSError:
+        return "illisible"
+    try:
+        return poser_entree(dossier_fd, chemin.name, commande, avec_type)
+    except OSError:
+        return "illisible"
+    finally:
+        os.close(dossier_fd)
+
+
+def poser_entree(dossier_fd: int, nom: str, commande: list[str], avec_type: bool) -> str:
+    donnees, mode = lire_config(dossier_fd, nom)
     if donnees is None:
         return "illisible"
     serveurs = donnees.setdefault("mcpServers", {})
@@ -1940,17 +2007,26 @@ def enregistrer_json(chemin: Path, commande: list[str], avec_type: bool) -> str:
     if actuelle == voulue:
         return "deja"
     serveurs[NOM_MCP] = voulue
-    ecrire_json(chemin, donnees, mode)
+    ecrire_config(dossier_fd, nom, donnees, mode)
     return "ajoute"
 
 
 def retirer_json(chemin: Path) -> bool:
-    donnees, mode = lire_config(chemin)
-    if not donnees or not est_goupil(donnees.get("mcpServers", {}).get(NOM_MCP, "")):
+    try:
+        dossier_fd = ouvrir_dossier(chemin.parent)
+    except OSError:
         return False
-    del donnees["mcpServers"][NOM_MCP]
-    ecrire_json(chemin, donnees, mode)
-    return True
+    try:
+        donnees, mode = lire_config(dossier_fd, chemin.name)
+        if not donnees or not est_goupil(donnees.get("mcpServers", {}).get(NOM_MCP, "")):
+            return False
+        del donnees["mcpServers"][NOM_MCP]
+        ecrire_config(dossier_fd, chemin.name, donnees, mode)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(dossier_fd)
 
 
 def interpreteur() -> str:
@@ -1991,10 +2067,14 @@ def ecrire_fichier(chemin: Path, contenu: str, mode: int) -> None:
     except FileNotFoundError:
         pass
     fd = os.open(provisoire, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
-    with os.fdopen(fd, "w") as f:
-        f.write(contenu)
-        os.fchmod(f.fileno(), mode)   # au cas où l'umask aurait rogné les droits
-    os.replace(provisoire, chemin)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(contenu)
+            os.fchmod(f.fileno(), mode)   # au cas où l'umask aurait rogné les droits
+        os.replace(provisoire, chemin)
+    except BaseException:
+        provisoire.unlink(missing_ok=True)
+        raise
 
 
 def lanceur_mcp(python: str, script: Path) -> str:
@@ -2243,10 +2323,10 @@ def etat() -> int:
     print(f"Goupil {VERSION}")
     script = dossier_installation() / "goupil.py"
     if script.exists():
-        print(f"✅ Pont installé : {script}")
+        print(f"✅ Pont installé : {court(script)}")
     else:
         # Pont fourni par un paquet (NixOS…) : c'est le paquet qui le déclare à Firefox
-        print(f"ℹ️  Pont lancé depuis {Path(__file__).resolve()} (pas d'installation dans {script.parent})")
+        print(f"ℹ️  Pont lancé depuis {court(Path(__file__).resolve())} (pas d'installation dans {court(script.parent)})")
     for v, avec_goupil in variantes_trouvees():
         declare = all((d / f"{NOM_HOTE}.json").exists() for d in v["hotes"])
         if not avec_goupil:
@@ -2280,7 +2360,7 @@ def etat() -> int:
                      "encore déclaré (redémarrer Firefox)",
            "refuse": "❌ Trajet direct : Firefox joignable mais connexion pas autorisée (relancer « installer »)"}[hote])
     print(("✅" if lire_cle_boucle() else "ℹ️ " if hote == "ok" else "❌")
-          + f" Appairé par la boucle locale ({fichier_cle_boucle()})"
+          + f" Appairé par la boucle locale ({court(fichier_cle_boucle())})"
           + (" : inutile tant que le trajet direct marche" if hote == "ok" and not lire_cle_boucle() else ""))
     boucle = etat_boucle()
     print({"pret": "✅ Boucle locale : Firefox branché et reconnu",
@@ -2308,7 +2388,7 @@ def etat_boucle() -> str:
 def retirer_dossier_vide(dossier: Path) -> None:
     try:
         dossier.rmdir()   # n'efface QUE s'il est vide
-        dire(f"🗑️  Retiré (vide) : {dossier}")
+        dire(f"🗑️  Retiré (vide) : {court(dossier)}")
     except OSError:
         pass
 
@@ -2319,7 +2399,7 @@ def desinstaller() -> int:
         for nom in (f"{NOM_HOTE}.json", f"{NOM_HOTE}.json.tmp"):
             if (d / nom).exists():
                 (d / nom).unlink()
-                dire(f"🗑️  Retiré : {d / nom}")
+                dire(f"🗑️  Retiré : {court(d / nom)}")
         retirer_dossier_vide(d)
         retirer_dossier_vide(d.parent)   # ~/.mozilla ou ~/.config/mozilla, s'ils sont vides
     claude = trouver_claude()
@@ -2340,14 +2420,14 @@ def desinstaller() -> int:
             for chemin in (dossier_secrets / nom, dossier_secrets / f"{nom}.tmp"):
                 try:
                     chemin.unlink()
-                    dire(f"🗑️  Retiré : {chemin}")
+                    dire(f"🗑️  Retiré : {court(chemin)}")
                 except FileNotFoundError:
                     pass
         retirer_dossier_vide(dossier_secrets)
     dossier = dossier_installation()
     if dossier.is_dir():
         shutil.rmtree(dossier)
-        dire(f"🗑️  Retiré : {dossier}")
+        dire(f"🗑️  Retiré : {court(dossier)}")
     dire("✅ Goupil est désinstallé. Il reste l'extension, à retirer dans Firefox si tu le veux.")
     return 0
 
