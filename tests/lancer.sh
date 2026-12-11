@@ -88,30 +88,36 @@ export HOME="$TMP/maison2" XDG_CONFIG_HOME="$TMP/maison2/.config" XDG_DATA_HOME=
 export XDG_RUNTIME_DIR="$TMP/run2"
 mkdir -p "$HOME" && mkdir -m 700 "$XDG_RUNTIME_DIR"
 cp -r "$ICI/extension" "$TMP/extension2"
-# « Autoriser » cliqué d'office ; le code vu par Firefox part dans le journal
-# du petit serveur web (127.0.0.1:47701) pour être comparé à celui de Claude
+# Ports à part (l'extension et le pont) : un vrai Goupil qui tourne sur la
+# machine n'est jamais touché
+export GOUPIL_PORTS_TEST="57610,57611,57612,57613"
+sed -i 's/\[47610, 47611, 47612, 47613\]/[57610, 57611, 57612, 57613]/' "$TMP/extension2/background.js"
+grep -q '57610, 57611' "$TMP/extension2/background.js" || { echo "ÉCHEC : ports de test non posés"; exit 1; }
+# L'« utilisateur » : lit le code de Claude déposé dans la maison (servie sur
+# 127.0.0.1:47701), le tape, et publie le code de Firefox dans le journal du
+# petit serveur web, où boucle-firefox.py le lit pour le donner à Claude
 python3 -m http.server 47701 --bind 127.0.0.1 -d "$TMP/maison2" 2>"$TMP/codes.log" >/dev/null &
 PIDS+=($!)
+export GOUPIL_JOURNAL_CODES="$TMP/codes.log"
 cat >>"$TMP/extension2/background.js" <<'FIN'
 
 // --- ajouté par tests/lancer.sh ---
-demanderAccord = async (code) => {
-  // Sans attendre la réponse : une requête qui traîne ne doit pas bloquer l'appairage
-  fetch(`http://127.0.0.1:47701/code-${String(code).replace(" ", "-")}`).catch(() => {});
-  return true;
+ouvrirFenetreAppairage = async (a) => {
+  for (let i = 0; i < 60 && appairage === a; i++) {
+    const r = await fetch("http://127.0.0.1:47701/code-claude.txt", { cache: "no-store" }).catch(() => null);
+    if (r && r.ok) {
+      const { codeFirefox } = await saisirCodeClaude(a, await r.text());
+      if (codeFirefox) fetch(`http://127.0.0.1:47701/code-firefox-${codeFirefox.replace(" ", "-")}`).catch(() => {});
+      return;
+    }
+    await new Promise((ok) => setTimeout(ok, 300));
+  }
 };
 FIN
 setsid web-ext run --source-dir "$TMP/extension2" --firefox "$(command -v firefox)" \
   --arg=-headless --no-reload --no-input --start-url about:blank >"$TMP/firefox2.log" 2>&1 &
 FIREFOX=$!
-python3 "$ICI/tests/boucle-firefox.py" >"$TMP/boucle.log" || STATUT=1
-grep -v '^CODE' "$TMP/boucle.log" || true
-CODE_CLAUDE="$(sed -n 's/^CODE \(.*\)$/\1/p' "$TMP/boucle.log" | tr ' ' '-')"
-if [ -n "$CODE_CLAUDE" ] && grep -q "GET /code-$CODE_CLAUDE " "$TMP/codes.log"; then
-  echo "OK    boucle : Firefox (WebCrypto) et Claude (Python) affichent le même code"
-else
-  echo "ÉCHEC boucle : codes différents entre Firefox et Claude"; STATUT=1
-fi
+python3 "$ICI/tests/boucle-firefox.py" || STATUT=1
 
 if [ "$STATUT" -ne 0 ]; then
   echo "--- journal de Firefox (fin) ---"; tail -30 "$TMP/firefox.log"

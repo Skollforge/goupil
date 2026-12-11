@@ -78,9 +78,10 @@ C'est tout : pas de mot de passe administrateur, pas de clé à recopier.
 **Firefox en Flatpak ou en Snap ?** Il ne peut pas lancer le pont lui-même :
 Goupil passe alors par la *boucle locale* (127.0.0.1, joignable seulement
 depuis ton propre ordinateur). Claude ouvre une porte, l'extension vient y
-frapper. La première fois, une fenêtre de Firefox à bandeau orange
-**« Firefox · Goupil »** affiche un code à 6 chiffres, et Claude affiche le
-sien : clique **« Autoriser »** seulement s'ils sont identiques. Pour voir le prompt **avant** de le copier, déplie « Voir le
+frapper. La première fois, Claude t'affiche un code à 6 chiffres : tape-le
+dans la fenêtre de Firefox à bandeau orange **« Firefox · Goupil »**.
+Firefox affiche alors son propre code : donne-le à Claude. Rien à comparer
+à l'œil, personne ne peut s'interposer. Pour voir le prompt **avant** de le copier, déplie « Voir le
 prompt » dans les options : ce sont trois commandes ordinaires, que tu peux
 aussi [taper toi-même](#installation-manuelle).
 
@@ -98,7 +99,8 @@ qu'il faut savoir, sans jargon.
   n'est joignable que depuis ton propre ordinateur).
 - 🔑 **Personne ne peut se faire passer pour Goupil.** C'est Firefox
   lui-même qui lance le pont, et seulement pour l'extension Goupil. Un faux
-  programme ne peut pas s'interposer.
+  programme ne peut pas s'interposer. Par la boucle locale, ce sont les deux
+  codes que tu tapes qui jouent ce rôle.
 - ✋ **Rien ne se fait sans ton accord.** La première fois qu'un client Claude
   veut se servir de Firefox, une fenêtre te demande « Autoriser / Refuser ».
   Tu peux retirer cet accès à tout moment dans les options.
@@ -137,6 +139,7 @@ Code, et rien d'autre :
 | `goupil.json`, la déclaration à Firefox | `~/.mozilla/native-messaging-hosts/` et `~/.config/mozilla/native-messaging-hosts/` | dit à Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme » |
 | une entrée `firefox` dans Claude Code | `~/.claude.json` (via `claude mcp add`) | dit à Claude Code comment joindre le pont |
 | `autorisation`, un secret aléatoire | `~/.config/goupil/` (lisible par toi seul) | créé quand tu cliques « Autoriser » |
+| `boucle`, le secret de l'appairage | `~/.config/goupil/` (lisible par toi seul) | Firefox en Flatpak/Snap seulement, après l'appairage |
 
 - Le pont est téléchargé depuis **ce dépôt GitHub**, à l'étiquette de la
   version de ton extension. Claude Code vérifie son **empreinte SHA-256**,
@@ -144,7 +147,8 @@ Code, et rien d'autre :
 - Le pont n'utilise **que la bibliothèque standard de Python** : aucune
   dépendance à télécharger, aucun `pip install`.
 - Pas de `sudo`, pas de service qui tourne en permanence : le pont ne vit
-  que pendant que Firefox est ouvert.
+  que pendant que Firefox est ouvert (Firefox en Flatpak ou en Snap :
+  pendant que Claude Code tourne).
 - `python3 ~/.local/share/goupil/goupil.py desinstaller` retire tout
   (voir [Désinstaller](#désinstaller)).
 
@@ -232,12 +236,19 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
   s'y branche en WebSocket depuis sa page de fond. Une page web est refusée
   (`Origin` doit être `moz-extension://`). La première fois : échange de
   clés X25519 avec engagement (Claude s'engage sur sa clé avant de voir celle
-  de Firefox), code à 6 chiffres tiré des deux clés, affiché dans Claude et
-  dans Firefox ; l'utilisateur compare. Ensuite, un secret commun
-  (`~/.config/goupil/boucle`, `600`, et le stockage de l'extension) :
-  défi-réponse HMAC dans les deux sens, le secret ne circule jamais. Un
-  programme qui squatte le port ne peut se faire passer pour aucun des deux ;
-  un intermédiaire obtient un code différent.
+  de Firefox) et deux codes à 6 chiffres tirés de l'échange. L'utilisateur
+  **tape** le code de Claude dans Firefox (Firefox sait alors qu'il parle au
+  vrai Claude), puis donne celui de Firefox à Claude, par l'outil
+  `goupil_appairer` (Claude sait alors qu'un humain a vu la vraie fenêtre de
+  Firefox). Trois essais de chaque côté ; ce n'est qu'alors que le secret
+  commun est enregistré (`~/.config/goupil/boucle`, `600`, et le stockage de
+  l'extension). Ensuite : défi-réponse HMAC dans les deux sens, lié au numéro
+  du port (un relais posé sur un autre port est démasqué), et rien n'est
+  accepté d'une porte qui ne prouve pas le secret. Un intermédiaire obtient
+  des codes différents de chaque côté (une chance sur un million par essai).
+  Limites : les messages après le défi ne sont pas chiffrés (les lire
+  demande d'être root sur cet ordinateur), et un programme peut prendre les
+  ports pour bloquer la boucle (déni de service, pas prise de contrôle).
 - **MCP en stdio.** Claude Code lance `goupil.py mcp`, un serveur MCP
   « stdio » écrit à la main (bibliothèque standard seule). Il parle les
   **deux générations** du protocole : la moderne (2026-07-28, sans état,
@@ -264,7 +275,7 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
 | Menace | Parade |
 |---|---|
 | Un attaquant sur le réseau (Internet, Wi-Fi public) | rien n'écoute sur le réseau : native messaging, ou boucle locale 127.0.0.1 (injoignable depuis une autre machine) |
-| Un programme local sur le port de la boucle (autre appli, appli Flatpak) | appairage par code (X25519) puis défi-réponse dans les deux sens : sans le secret, il ne peut ni donner d'ordres ni se faire passer pour Firefox |
+| Un programme local sur le port de la boucle (autre appli, appli Flatpak) | appairage par deux codes tapés (X25519) puis défi-réponse dans les deux sens, lié au port : sans le secret, il ne peut ni donner d'ordres ni se faire passer pour Firefox, même en relayant |
 | Une page web qui essaie de joindre le pont | aucun service HTTP ; boucle : `Origin` autre que `moz-extension://` refusée (403) ; une page n'accède ni aux sockets Unix ni au native messaging |
 | Un faux pont qui se fait passer pour Goupil | Firefox ne lance que le programme déclaré, et seulement pour l'id `goupil@skollforge.github.io` |
 | Un faux `goupil.py` (dépôt piraté, téléchargement altéré) | empreinte SHA-256 gravée dans l'extension signée par Mozilla, vérifiée avant le lancement ; release signée GPG |
@@ -334,7 +345,8 @@ python3 ~/.local/share/goupil/goupil.py desinstaller
 ```
 
 retire le pont, les déclarations à Firefox, l'entrée de Claude Code et
-l'autorisation. Il ne reste que l'extension, à retirer dans Firefox
+les secrets de `~/.config/goupil/` (`autorisation`, `boucle`, et ceux des
+anciennes versions). Il ne reste que l'extension, à retirer dans Firefox
 (`about:addons`).
 
 ## Confidentialité

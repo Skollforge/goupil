@@ -1,5 +1,5 @@
 # pyproject.toml — pour installer le pont avec pipx ou uv (solution manuelle) :
-#   pipx install git+https://github.com/Skollforge/goupil@v0.3.0
+#   pipx install git+https://github.com/Skollforge/goupil@v0.4.0
 #   goupil installer
 # Aucune dépendance : le pont n'utilise que la bibliothèque standard.
 [build-system]

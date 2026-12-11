@@ -3,8 +3,11 @@
 //
 //  - lance le pont (goupil.py) par le « native messaging » de Firefox : c'est
 //    Firefox qui démarre le programme déclaré pour Goupil, et lui seul. Pas
-//    de port réseau, pas de clé à coller : personne ne peut se faire passer
-//    pour le pont ;
+//    de port, pas de clé à coller : personne ne peut se faire passer pour le
+//    pont ;
+//  - à défaut (Firefox en Flatpak ou en Snap, qui ne peut pas lancer le
+//    pont) : se branche à la « porte » que Claude ouvre sur 127.0.0.1, après
+//    un appairage par deux codes tapés par l'utilisateur ;
 //  - exécute les actions demandées par Claude à travers le pont : onglets,
 //    navigation, captures d'écran, journal réseau ; délègue la lecture et les
 //    actions dans la page à content.js ;
@@ -38,7 +41,6 @@ let enPause = false;
 let delaiReconnexion = 2000;
 let minuteurReconnexion = null;
 let tentative = false;        // un essai de la boucle locale est en cours
-let toursBoucle = 0;          // compte les tours de la boucle (ports de repli : un tour sur six)
 let natifSuspenduJusqua = 0;  // pont déclaré mais qui ne démarre pas : on le laisse tranquille 5 min
 let sitesInterdits = [];      // domaines où Goupil refuse d'agir
 
@@ -103,21 +105,21 @@ function connecter() {
   });
 }
 
-// 2. Boucle locale : on frappe à chaque porte, dans l'ordre. On garde la
-//    première qui nous reconnaît (même secret) ; à défaut, la première qui
-//    propose un appairage.
+// 2. Boucle locale : on frappe à chaque porte ouverte, dans l'ordre. On
+//    garde la première qui PROUVE avoir notre secret ; à défaut, la première
+//    qui propose un appairage (protégé par les deux codes).
 async function essayerBoucle() {
   if (enPause || hote || tentative) return;
   tentative = true;
   let candidat = null;
-  // Chaque porte fermée laisse une erreur rouge dans la console de
-  // l'extension (Firefox l'écrit d'office). Claude ouvre la porte principale
-  // dès qu'elle est libre : on ne frappe donc qu'à elle, et on ne fait le
-  // tour des ports de repli qu'une fois sur six (environ chaque minute).
-  const ports = toursBoucle++ % 6 === 0 ? PORTS_BOUCLE : PORTS_BOUCLE.slice(0, 1);
   try {
     const cle = await lireCleBoucle();
-    for (const port of ports) {
+    // D'abord un simple fetch sur chaque port, en parallèle : un port fermé
+    // échoue tout de suite, sans erreur rouge dans la console, et sans la
+    // retenue que Firefox impose aux WebSocket qui échouent souvent vers une
+    // même adresse (de plus en plus longue, ce qui retardait le branchement)
+    const ouverts = (await Promise.all(PORTS_BOUCLE.map(porteOuverte))).filter((p) => p);
+    for (const port of ouverts) {
       const r = await brancherBoucle(port, cle);
       if (!r) continue;
       if (r.reconnu) {
@@ -140,10 +142,22 @@ async function essayerBoucle() {
   }
 }
 
-// Une porte : bonjour, puis défi-réponse si on a un secret. La porte prouve
-// d'abord qu'elle a le secret ; si elle ne l'a pas (porte d'un autre
-// appairage, ou programme qui squatte le port), on ne prouve rien en retour
-// et elle nous propose seulement un appairage.
+// Quelqu'un écoute-t-il sur ce port ? (La porte répond 403 à un simple GET.)
+async function porteOuverte(port) {
+  try {
+    await fetch(`http://127.0.0.1:${port}/`, { cache: "no-store", credentials: "omit",
+      redirect: "error", signal: AbortSignal.timeout(3000) });
+    return port;
+  } catch {
+    return null;
+  }
+}
+
+// Une porte : bonjour, puis défi-réponse. La porte prouve d'abord qu'elle a
+// le secret, pour CE port (un relais posé sur un autre port est démasqué) ;
+// si elle ne le prouve pas (porte d'un autre appairage, programme qui
+// squatte le port), on ne prouve rien en retour et elle peut seulement
+// proposer un appairage. Aucune action n'est jamais acceptée d'elle.
 function brancherBoucle(port, cle) {
   return new Promise((resoudre) => {
     let ws;
@@ -155,6 +169,7 @@ function brancherBoucle(port, cle) {
     }
     const alea = hex(crypto.getRandomValues(new Uint8Array(16)));
     let fini = false;
+    let reconnue = false;   // la porte a prouvé avoir notre secret
     const conclure = (resultat) => {
       if (fini) return;
       fini = true;
@@ -167,7 +182,7 @@ function brancherBoucle(port, cle) {
       resoudre(resultat);
     };
     const minuteur = setTimeout(() => conclure(null), 4000);
-    ws.onopen = () => ws.send(JSON.stringify({ type: "bonjour", alea, appaire: !!cle }));
+    ws.onopen = () => ws.send(JSON.stringify({ type: "bonjour", alea }));
     ws.onerror = () => conclure(null);
     ws.onclose = () => conclure(null);
     ws.onmessage = async (evenement) => {
@@ -175,12 +190,13 @@ function brancherBoucle(port, cle) {
       try { m = JSON.parse(evenement.data); } catch { conclure(null); return; }
       if (!m || typeof m !== "object") { conclure(null); return; }
       if (m.type === "defi") {
-        const attendue = cle ? await hmacHex(cle, `porte>firefox|${alea}|${m.alea}`) : "";
-        const reconnue = !!cle && egal(attendue, String(m.preuve));
+        const attendue = cle ? await hmacHex(cle, `porte>firefox|${port}|${alea}|${m.alea}`) : "";
+        reconnue = !!cle && egal(attendue, String(m.preuve));
         ws.send(JSON.stringify({ type: "preuve",
-          preuve: reconnue ? await hmacHex(cle, `firefox>porte|${alea}|${m.alea}`) : null }));
+          preuve: reconnue ? await hmacHex(cle, `firefox>porte|${port}|${alea}|${m.alea}`) : null }));
       } else if (m.type === "bonjour") {
-        conclure({ reconnu: true, premier: m });
+        // « bonjour » sans preuve de la porte : on ne la croit pas sur parole
+        conclure(reconnue ? { reconnu: true, premier: m } : null);
       } else if (m.type === "non-appaire") {
         conclure({ reconnu: false, premier: m });
       } else {
@@ -259,7 +275,7 @@ function adopter(lien, reconnu) {
     hote = null;
     connecte = false;
     aAppairer = false;
-    if (appairage && appairage.lien === lien) appairage = null;
+    if (appairage && appairage.lien === lien) finirAppairage(appairage);
     majBadge();
     planifierReconnexion();
   });
@@ -270,6 +286,7 @@ function adopter(lien, reconnu) {
 // Ferme une liaison de la boucle et refait le tour des portes tout de suite
 function relancer(lien) {
   clearInterval(lien.minuteur);
+  if (appairage && appairage.lien === lien) finirAppairage(appairage);
   if (hote === lien) {
     hote = null;
     connecte = false;
@@ -285,28 +302,54 @@ function relancer(lien) {
 //  Appairage (boucle locale), même calcul que goupil.py :
 //    1. Claude envoie un engagement (empreinte de sa clé publique et d'un aléa) ;
 //    2. on répond avec notre clé publique X25519 et notre aléa ;
-//    3. Claude dévoile sa clé et son aléa : on vérifie l'engagement ;
-//    4. code à 6 chiffres tiré des deux clés, montré dans la fenêtre
-//       « Autoriser » ; Claude affiche le sien. Égaux = personne entre nous.
-//    5. « Autoriser » : on garde le secret commun et on le prouve à Claude.
+//    3. Claude dévoile sa clé et son aléa : on vérifie l'engagement. Deux
+//       codes à 6 chiffres sont tirés de l'échange, des deux côtés ;
+//    4. l'utilisateur TAPE dans notre fenêtre le code affiché par Claude :
+//       bon code = c'est bien Claude, sans personne entre nous. On le prouve
+//       à Claude (« appairage4 ») et on affiche NOTRE code ;
+//    5. l'utilisateur le donne à Claude, qui enregistre le secret et répond
+//       « appairage-fini » : on l'enregistre à notre tour.
+//  Un intermédiaire aurait un échange différent de chaque côté, donc
+//  d'autres codes (1 chance sur un million par essai, 3 essais).
 // ---------------------------------------------------------------------------
-let appairage = null;   // { lien, engagement, paire, cle, alea, code }
+const DELAI_APPAIRAGE = 300000;   // 5 minutes pour taper les deux codes
+const ESSAIS_CODE = 3;
+let appairage = null;   // { lien, engagement, paire, cle, alea, codeClaude, codeFirefox, secret, trace, … }
+let appairageBloqueJusqua = 0;   // après un abandon : pas de nouvelle fenêtre tout de suite
+
+function codeDe(empreinte) {
+  const nombre = new DataView(empreinte.buffer).getUint32(0) % 1000000;
+  return `${String(Math.floor(nombre / 1000)).padStart(3, "0")} ${String(nombre % 1000).padStart(3, "0")}`;
+}
+
+// Arrête l'appairage : prévient Claude si besoin, ferme la fenêtre
+function finirAppairage(a, message = null) {
+  if (appairage !== a) return;
+  appairage = null;
+  clearTimeout(a.minuteur);
+  if (!a.reussi) appairageBloqueJusqua = Date.now() + 20000;
+  if (message && hote === a.lien) a.lien.postMessage(message);
+  if (a.fenetreId !== null && a.fenetreId !== undefined) browser.windows.remove(a.fenetreId).catch(() => {});
+}
 
 async function recevoirAppairage(lien, m) {
   if (!m || hote !== lien) return;
   if (m.type === "appairage1") {
     if (appairage || !/^[0-9a-f]{64}$/.test(String(m.engagement))) return;   // un seul à la fois
-    const a = { lien, engagement: m.engagement };
+    if (Date.now() < appairageBloqueJusqua) {
+      lien.postMessage({ type: "appairage-refus" });
+      return;
+    }
+    const a = { lien, engagement: m.engagement, fenetreId: null };
     appairage = a;
+    a.minuteur = setTimeout(() => finirAppairage(a, { type: "appairage-refus" }), 30000);
     a.paire = await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
     a.cle = new Uint8Array(await crypto.subtle.exportKey("raw", a.paire.publicKey));
     a.alea = crypto.getRandomValues(new Uint8Array(16));
-    a.minuteur = setTimeout(() => { if (appairage === a && !a.code) appairage = null; }, 30000);
-    lien.postMessage({ type: "appairage2", cle: hex(a.cle), alea: hex(a.alea) });
-  } else if (m.type === "appairage3" && appairage && appairage.lien === lien && !appairage.code) {
+    if (appairage === a) lien.postMessage({ type: "appairage2", cle: hex(a.cle), alea: hex(a.alea) });
+  } else if (m.type === "appairage3" && appairage && appairage.lien === lien && !appairage.codeClaude) {
     const a = appairage;
     clearTimeout(a.minuteur);
-    let secret, trace;
     try {
       const cleClaude = deHex(String(m.cle));
       const aleaClaude = deHex(String(m.alea));
@@ -318,32 +361,56 @@ async function recevoirAppairage(lien, m) {
       // deriveBits refuse de lui-même un secret nul (point de faible ordre)
       const partage = new Uint8Array(await crypto.subtle.deriveBits(
         { name: "X25519", public: publique }, a.paire.privateKey, 256));
-      trace = concat(cleClaude, a.cle, aleaClaude, a.alea);
-      const empreinte = await sha256(concat(utf8("goupil-code"), trace));
-      const nombre = new DataView(empreinte.buffer).getUint32(0) % 1000000;
-      a.code = `${String(Math.floor(nombre / 1000)).padStart(3, "0")} ${String(nombre % 1000).padStart(3, "0")}`;
-      secret = await hmac(partage, concat(utf8("goupil-cle"), trace));
+      a.trace = concat(cleClaude, a.cle, aleaClaude, a.alea);
+      a.codeClaude = codeDe(await sha256(concat(utf8("goupil-code-claude"), a.trace)));
+      a.codeFirefox = codeDe(await sha256(concat(utf8("goupil-code-firefox"), a.trace)));
+      a.secret = await hmac(partage, concat(utf8("goupil-cle"), a.trace));
     } catch {
-      if (appairage === a) appairage = null;
-      lien.postMessage({ type: "appairage-refus" });
+      finirAppairage(a, { type: "appairage-refus" });
       return;
     }
-    const accepte = await demanderAccord(a.code);
-    if (appairage !== a || hote !== lien) return;   // liaison perdue entre-temps
-    if (!accepte) {
-      appairage = null;
-      lien.postMessage({ type: "appairage-refus" });
-      return;
+    if (appairage !== a) return;
+    a.essais = ESSAIS_CODE;
+    a.minuteur = setTimeout(() => finirAppairage(a, { type: "appairage-refus" }), DELAI_APPAIRAGE);
+    try {
+      await ouvrirFenetreAppairage(a);
+    } catch {
+      finirAppairage(a, { type: "appairage-refus" });   // impossible d'afficher la fenêtre
     }
-    await browser.storage.local.set({ cleBoucle: hex(secret) });
-    lien.postMessage({ type: "appairage4", preuve: await hmacHex(secret, `confirme|${hex(trace)}`) });
-    // Claude répond « appairage-fini » une fois le secret enregistré chez lui
-    a.minuteur = setTimeout(() => { if (appairage === a) { appairage = null; relancer(lien); } }, 5000);
-  } else if (m.type === "appairage-fini" && appairage && appairage.lien === lien && appairage.code) {
-    clearTimeout(appairage.minuteur);
-    appairage = null;
+  } else if (m.type === "appairage-fini" && appairage && appairage.lien === lien && appairage.confirme) {
+    const a = appairage;
+    a.reussi = true;
+    await browser.storage.local.set({ cleBoucle: hex(a.secret) });
+    finirAppairage(a);
     relancer(lien);   // on se rebranche, cette fois reconnus
+  } else if (m.type === "appairage-refus" && appairage && appairage.lien === lien) {
+    finirAppairage(appairage);   // Claude abandonne (code faux, délai dépassé)
   }
+}
+
+// La fenêtre « Appairage » (appairer.html) : l'utilisateur y tape le code de
+// Claude. (« let » : les tests la remplacent pour taper à ta place.)
+let ouvrirFenetreAppairage = async (a) => {
+  const fenetre = await browser.windows.create({
+    url: browser.runtime.getURL("appairer.html"), type: "popup", width: 520, height: 620, focused: true,
+  });
+  a.fenetreId = fenetre.id;
+  if (appairage !== a) browser.windows.remove(fenetre.id).catch(() => {});
+};
+
+// Le code de Claude, tapé par l'utilisateur. Bon : on le prouve à Claude et
+// on renvoie notre propre code, à lui donner.
+async function saisirCodeClaude(a, code) {
+  if (appairage !== a || a.confirme || !a.codeClaude) return { ok: false, reste: 0 };
+  const chiffres = String(code).replace(/\D/g, "").slice(0, 12);
+  if (!egal(chiffres, a.codeClaude.replace(" ", ""))) {
+    a.essais -= 1;
+    if (a.essais <= 0) finirAppairage(a, { type: "appairage-refus" });
+    return { ok: false, reste: Math.max(a.essais, 0) };
+  }
+  a.confirme = true;
+  a.lien.postMessage({ type: "appairage4", preuve: await hmacHex(a.secret, `confirme|${hex(a.trace)}`) });
+  return { ok: true, codeFirefox: a.codeFirefox };
 }
 
 // Petits outils : octets, hexadécimal, SHA-256, HMAC, comparaison
@@ -412,7 +479,7 @@ function deconnecter() {
   }
   connecte = false;
   aAppairer = false;
-  appairage = null;
+  if (appairage) finirAppairage(appairage);
   majBadge();
 }
 
@@ -447,15 +514,14 @@ async function traiter(port, requete) {
 }
 
 // ---------------------------------------------------------------------------
-//  Accord de l'utilisateur : une petite fenêtre « Autoriser / Refuser »,
-//  ouverte quand un client Claude se présente pour la première fois. Par la
-//  boucle locale, elle montre aussi le code de l'appairage, à comparer.
-//  (« let » : les tests remplacent cette fonction pour répondre à ta place.)
+//  Accord de l'utilisateur (trajet direct) : une petite fenêtre « Autoriser /
+//  Refuser », ouverte quand un client Claude se présente pour la première
+//  fois. (« let » : les tests remplacent cette fonction pour répondre à ta place.)
 // ---------------------------------------------------------------------------
 const DELAI_ACCORD = 120000;   // comme le pont : 2 minutes pour répondre
 let accordEnCours = null;      // { promesse, conclure, fenetreId }
 
-let demanderAccord = async (code = "") => {
+let demanderAccord = async () => {
   if (accordEnCours) return accordEnCours.promesse;
   let resoudre;
   const promesse = new Promise((r) => { resoudre = r; });
@@ -472,8 +538,7 @@ let demanderAccord = async (code = "") => {
   // Fenêtre visible et au premier plan : l'utilisateur doit la voir
   try {
     const fenetre = await browser.windows.create({
-      url: browser.runtime.getURL("autoriser.html") + (code ? `?code=${encodeURIComponent(code)}` : ""),
-      type: "popup", width: 500, height: code ? 600 : 420, focused: true,
+      url: browser.runtime.getURL("autoriser.html"), type: "popup", width: 500, height: 420, focused: true,
     });
     demande.fenetreId = fenetre.id;
     if (accordEnCours !== demande) browser.windows.remove(fenetre.id).catch(() => {});
@@ -486,6 +551,7 @@ let demanderAccord = async (code = "") => {
 // Fenêtre fermée sans répondre : c'est un refus
 browser.windows.onRemoved.addListener((id) => {
   if (accordEnCours && accordEnCours.fenetreId === id) accordEnCours.conclure(false);
+  if (appairage && appairage.fenetreId === id) finirAppairage(appairage, { type: "appairage-refus" });
 });
 
 // Clic sur l'icône : pause / reprise (l'interrupteur de sécurité)
@@ -532,6 +598,20 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
   if (message.type === "reponseAccord" && page.split("?")[0] === browser.runtime.getURL("autoriser.html")) {
     if (accordEnCours) accordEnCours.conclure(message.accepte === true);
     return Promise.resolve(true);
+  }
+  // La fenêtre d'appairage : état, code tapé, abandon
+  if (page.split("?")[0] === browser.runtime.getURL("appairer.html")) {
+    const a = appairage;
+    if (message.type === "appairageEtat") {
+      return Promise.resolve(a ? { actif: true, essais: a.essais, codeFirefox: a.confirme ? a.codeFirefox : "" }
+        : { actif: false });
+    }
+    if (message.type === "codeClaude" && a) return saisirCodeClaude(a, message.code);
+    if (message.type === "appairageRefus" && a) {
+      finirAppairage(a, { type: "appairage-refus" });
+      return Promise.resolve(true);
+    }
+    return Promise.resolve(false);
   }
   if (message.type === "revoquer") {
     return (async () => {

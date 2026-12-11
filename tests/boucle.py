@@ -9,19 +9,25 @@
 #  Vérifie :
 #    - X25519 : vecteurs de la RFC 7748 ;
 #    - une page web (origine https://…) est refusée (403) ;
-#    - appairage complet : même code des deux côtés, secret enregistré,
-#      puis une action passe ;
+#    - appairage complet : code de Claude tapé dans « Firefox », code de
+#      Firefox donné à Claude (un faux d'abord : refusé), secret enregistré
+#      seulement alors, puis une action passe ;
 #    - une extension qui n'a pas le bon secret n'est pas reconnue ;
 #    - un « Claude » sans le secret ne peut rien demander ;
-#    - une fausse porte (sans le secret) est ignorée par Claude.
+#    - une fausse porte est ignorée par Claude : mauvaise preuve, AUCUNE
+#      preuve alors que Claude a un secret, preuve non ASCII ;
+#    - un relais (port A → vraie porte sur le port B) est démasqué ;
+#    - un faux « Firefox » qui se passe de l'humain n'obtient pas le secret.
 # =============================================================================
 import base64
 import hashlib
 import hmac
+import atexit
 import importlib.util
 import json
 import os
 import secrets
+import shutil
 import socket
 import struct
 import sys
@@ -32,7 +38,10 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 os.environ["HOME"] = tempfile.mkdtemp(prefix="goupil-boucle-")
+atexit.register(shutil.rmtree, os.environ["HOME"], ignore_errors=True)   # aucune trace laissée
 os.environ["XDG_RUNTIME_DIR"] = os.environ["HOME"]   # pas de vrai hôte natif joignable
+# Des ports à part : un vrai Goupil qui tourne sur la machine n'est jamais touché
+os.environ.setdefault("GOUPIL_PORTS_TEST", "57610,57611,57612,57613")
 spec = importlib.util.spec_from_file_location("goupil", RACINE / "pont" / "goupil.py")
 g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
@@ -69,7 +78,10 @@ class FausseExtension:
         self.s.sendall(tete + masque + bytes(b ^ masque[i % 4] for i, b in enumerate(donnees)))
 
     def lire(self):
-        b1, b2 = self.f.read(2)
+        tete = self.f.read(2)
+        if len(tete) < 2:
+            return {}   # la porte a fermé
+        b1, b2 = tete
         n = b2 & 0x7F
         if n == 126:
             n = struct.unpack("!H", self.f.read(2))[0]
@@ -78,6 +90,10 @@ class FausseExtension:
         return json.loads(self.f.read(n))
 
     def fermer(self):
+        try:
+            self.s.shutdown(socket.SHUT_RDWR)   # close() seul laisse vivre le makefile
+        except OSError:
+            pass
         self.s.close()
 
 
@@ -86,17 +102,116 @@ def preuve(cle, etiquette, *morceaux):
 
 
 def se_brancher(port, cle):
-    """Comme background.js : bonjour, puis défi-réponse si on a un secret."""
+    """Comme background.js : bonjour, puis défi-réponse lié au port. On ne
+    prouve rien à une porte qui n'a pas prouvé notre secret."""
     ext = FausseExtension(port)
     alea = secrets.token_hex(16)
-    ext.envoyer({"type": "bonjour", "alea": alea, "appaire": cle is not None})
+    ext.envoyer({"type": "bonjour", "alea": alea})
     m = ext.lire()
-    if m.get("type") == "defi":
-        if not hmac.compare_digest(preuve(cle, "porte>firefox", alea, m["alea"]), m["preuve"]):
-            return ext, "porte-inconnue"
-        ext.envoyer({"type": "preuve", "preuve": preuve(cle, "firefox>porte", alea, m["alea"])})
-        m = ext.lire()
-    return ext, m.get("type")
+    reconnue = (cle is not None and isinstance(m.get("preuve"), str)
+                and hmac.compare_digest(preuve(cle, "porte>firefox", str(port), alea, m["alea"]), m["preuve"]))
+    ext.envoyer({"type": "preuve",
+                 "preuve": preuve(cle, "firefox>porte", str(port), alea, m["alea"]) if reconnue else None})
+    suite = ext.lire().get("type")
+    if cle is not None and not reconnue:
+        return ext, "porte-inconnue"
+    return ext, suite
+
+
+def lancer_cote_claude():
+    """demander_a_firefox dans un fil : il renvoie l'erreur qui porte le code."""
+    resultat = {}
+
+    def cote_claude():
+        try:
+            g.demander_a_firefox("tabs_context", {})
+        except g.ErreurPilote as e:
+            resultat["texte"] = str(e)
+
+    fil = threading.Thread(target=cote_claude)
+    fil.start()
+    return fil, resultat
+
+
+def jouer_firefox(ext):
+    """Étapes 1 à 3 côté « Firefox » ; renvoie (code Claude, code Firefox, secret, trace, engagement tenu)."""
+    m1 = ext.lire()
+    prive_e = secrets.token_bytes(32)
+    pub_e = g.x25519(prive_e, g.BASE_X25519)
+    alea_e = secrets.token_bytes(16)
+    ext.envoyer({"type": "appairage2", "cle": pub_e.hex(), "alea": alea_e.hex()})
+    m3 = ext.lire()
+    pub_c, alea_c = bytes.fromhex(m3["cle"]), bytes.fromhex(m3["alea"])
+    tenu = hashlib.sha256(pub_c + alea_c).hexdigest() == m1["engagement"]
+    code_c, code_f, secret = g.codes_et_cle(g.x25519(prive_e, pub_c), pub_c, pub_e, alea_c, alea_e)
+    return code_c, code_f, secret, (pub_c + pub_e + alea_c + alea_e).hex(), tenu
+
+
+def attendre_confirmation():
+    limite = time.monotonic() + 5
+    while time.monotonic() < limite:
+        a = g._appairage[0]
+        if a is not None and a.confirme:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def erreur_de(fonction, *arguments):
+    try:
+        return "OK:" + str(fonction(*arguments))
+    except g.ErreurPilote as e:
+        return str(e)
+
+
+def fausse_porte(reponse_defi):
+    """Une porte qui répond ce qu'on veut au bonjour ; renvoie son port."""
+    faux = socket.socket()
+    faux.bind(("127.0.0.1", 0))
+    faux.listen(1)
+
+    def servir():
+        c, _ = faux.accept()
+        c.makefile("rb").readline()
+        c.sendall(json.dumps(reponse_defi).encode() + b"\n")
+        c.sendall(json.dumps({"ok": True, "version": "x", "firefox": "pret", "reconnu": True}).encode() + b"\n")
+        time.sleep(1)
+        c.close()
+
+    threading.Thread(target=servir, daemon=True).start()
+    return faux.getsockname()[1]
+
+
+def relais_vers(port_cible):
+    """Un relais TCP aveugle : port au hasard → vraie porte. Renvoie son port."""
+    ecoute = socket.socket()
+    ecoute.bind(("127.0.0.1", 0))
+    ecoute.listen(1)
+
+    def tuyau(a, b):
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d:
+                    break
+                b.sendall(d)
+        except OSError:
+            pass
+        finally:
+            for s in (a, b):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def servir():
+        c, _ = ecoute.accept()
+        v = socket.create_connection(("127.0.0.1", port_cible))
+        threading.Thread(target=tuyau, args=(c, v), daemon=True).start()
+        threading.Thread(target=tuyau, args=(v, c), daemon=True).start()
+
+    threading.Thread(target=servir, daemon=True).start()
+    return ecoute.getsockname()[1]
 
 
 def main():
@@ -130,33 +245,27 @@ def main():
     verifier("Claude sans secret : action refusée", "error" in g.lire_ligne(f))
     s.close()
 
-    # 6. Appairage : Claude lance (fil), l'extension répond comme background.js
-    resultat = {}
-
-    def cote_claude():
-        try:
-            g.demander_a_firefox("tabs_context", {})
-        except g.ErreurPilote as e:
-            resultat["texte"] = str(e)
-
-    fil = threading.Thread(target=cote_claude)
-    fil.start()
-    m1 = ext.lire()
-    prive_e = secrets.token_bytes(32)
-    pub_e = g.x25519(prive_e, g.BASE_X25519)
-    alea_e = secrets.token_bytes(16)
-    ext.envoyer({"type": "appairage2", "cle": pub_e.hex(), "alea": alea_e.hex()})
-    m3 = ext.lire()
-    pub_c, alea_c = bytes.fromhex(m3["cle"]), bytes.fromhex(m3["alea"])
-    verifier("engagement de Claude respecté", hashlib.sha256(pub_c + alea_c).hexdigest() == m1["engagement"])
-    code_e, secret_e = g.code_et_cle(g.x25519(prive_e, pub_c), pub_c, pub_e, alea_c, alea_e)
+    # 6. Appairage : Claude lance, « Firefox » répond comme background.js
+    fil, resultat = lancer_cote_claude()
+    code_c, code_f, secret_e, trace, tenu = jouer_firefox(ext)
+    verifier("engagement de Claude respecté", tenu)
     fil.join(10)
-    verifier("Claude affiche le même code que Firefox", code_e in resultat.get("texte", ""),
+    verifier("Claude affiche son code (à taper dans Firefox)", code_c in resultat.get("texte", ""),
              resultat.get("texte"))
-    trace = (pub_c + pub_e + alea_c + alea_e).hex()
+    verifier("le code de Firefox n'apparaît pas chez Claude", code_f not in resultat.get("texte", ""))
+    texte = erreur_de(g.appairer, code_f)
+    verifier("code de Firefox refusé tant que Firefox n'a pas reçu le bon code", "pas encore reçu" in texte, texte)
+    # L'utilisateur a tapé le bon code dans Firefox : Firefox le prouve
     ext.envoyer({"type": "appairage4", "preuve": preuve(secret_e, "confirme", trace)})
+    verifier("Claude reçoit la confirmation de Firefox", attendre_confirmation())
+    faux_code = "000 000" if code_f != "000 000" else "111 111"
+    texte = erreur_de(g.appairer, faux_code)
+    verifier("un faux code de Firefox est refusé", "Encore 2 essai" in texte, texte)
+    verifier("rien n'est enregistré avant le bon code", g.lire_cle_boucle() is None)
+    texte = erreur_de(g.appairer, code_f.replace(" ", "-"))
+    verifier("bon code de Firefox : appairé", texte.startswith("OK:"), texte)
     fini = ext.lire()
-    verifier("Claude confirme l'enregistrement du secret", fini.get("type") == "appairage-fini", fini)
+    verifier("Firefox reçoit « appairage-fini »", fini.get("type") == "appairage-fini", fini)
     verifier("secret identique des deux côtés", g.lire_cle_boucle() == secret_e)
     verifier("fichier du secret en 600", (g.fichier_cle_boucle().stat().st_mode & 0o777) == 0o600)
     ext.fermer()
@@ -177,24 +286,47 @@ def main():
     threading.Thread(target=repondre_action, daemon=True).start()
     verifier("une action passe par la boucle", g.demander_a_firefox("tabs_context", {}) == "onglets : aucun")
 
-    # 9. Une fausse porte (sans le secret) est ignorée par Claude
-    faux = socket.socket()
-    faux.bind(("127.0.0.1", 0))
-    faux.listen(1)
-    adresse = faux.getsockname()[1]
+    # 9. Fausses portes : Claude les ignore
+    p = fausse_porte({"type": "defi", "goupil": "0.4.0", "alea": "00" * 16, "preuve": "ff" * 32})
+    verifier("Claude ignore une porte à la mauvaise preuve",
+             g.se_presenter(socket.create_connection(("127.0.0.1", p)), p, 0) is None)
+    p = fausse_porte({"type": "defi", "goupil": "0.4.0", "alea": "00" * 16, "preuve": None})
+    verifier("Claude (appairé) ignore une porte qui ne prouve rien",
+             g.se_presenter(socket.create_connection(("127.0.0.1", p)), p, 0) is None)
+    p = fausse_porte({"type": "defi", "goupil": "0.4.0", "alea": "00" * 16, "preuve": "é"})
+    verifier("une preuve non ASCII ne fait rien planter",
+             g.se_presenter(socket.create_connection(("127.0.0.1", p)), p, 0) is None)
 
-    def fausse_porte():
-        c, _ = faux.accept()
-        c.makefile("rb").readline()
-        c.sendall(json.dumps({"type": "defi", "goupil": "0.4.0", "alea": "00" * 16,
-                              "preuve": "ff" * 32}).encode() + b"\n")
-        time.sleep(1)
-        c.close()
-
-    threading.Thread(target=fausse_porte, daemon=True).start()
-    verifier("Claude ignore une porte qui n'a pas son secret",
-             g.se_presenter(socket.create_connection(("127.0.0.1", adresse)), 0) is None)
+    # 10. Un relais aveugle (autre port → vraie porte) est démasqué
+    r = relais_vers(port)
+    verifier("Claude démasque un relais (preuves liées au port)",
+             g.se_presenter(socket.create_connection(("127.0.0.1", r)), r, 0) is None)
     ext.fermer()
+
+    # 11. Un faux « Firefox » qui se passe de l'humain : jamais de secret
+    g.effacer_cle_boucle()
+    time.sleep(0.5)   # la porte voit partir l'extension précédente
+    faux_ff, etat = se_brancher(port, None)
+    verifier("faux Firefox : « non-appaire »", etat == "non-appaire", etat)
+    faux_ff.s.settimeout(15)
+    fil, resultat = lancer_cote_claude()
+    fil.join(0.5)
+    if not fil.is_alive() and "🔐" not in resultat.get("texte", ""):
+        verifier("Claude lance l'appairage avec le faux Firefox", False, resultat)
+        return 1
+    code_c, code_f, secret_f, trace, _ = jouer_firefox(faux_ff)
+    fil.join(10)
+    faux_ff.envoyer({"type": "appairage4", "preuve": preuve(secret_f, "confirme", trace)})
+    attendre_confirmation()
+    time.sleep(0.5)
+    verifier("faux Firefox seul : aucun secret enregistré", g.lire_cle_boucle() is None)
+    for _ in range(3):
+        texte = erreur_de(g.appairer, faux_code)
+    verifier("trois codes faux : appairage annulé", "annulé" in texte, texte)
+    verifier("Firefox est prévenu de l'abandon", faux_ff.lire().get("type") == "appairage-refus")
+    verifier("toujours aucun secret", g.lire_cle_boucle() is None)
+    faux_ff.fermer()
+
     print(f"\n{'✅ Tout passe' if not echecs else f'❌ {echecs} échec(s)'} ({time.monotonic() - t0:.1f} s)")
     return 1 if echecs else 0
 
