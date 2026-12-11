@@ -328,7 +328,7 @@ async def poignee_websocket(lecteur: asyncio.StreamReader, ecrivain: asyncio.Str
     if not valide:
         ecrivain.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         return False
-    accepte = base64.b64encode(hashlib.sha1((cle + GUID_WEBSOCKET).encode()).digest()).decode()  # nosec B324 (imposé par la norme)
+    accepte = base64.b64encode(hashlib.sha1((cle + GUID_WEBSOCKET).encode()).digest()).decode()  # nosec B324
     ecrivain.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                     f"Sec-WebSocket-Accept: {accepte}\r\n\r\n").encode())
     await ecrivain.drain()
@@ -1013,14 +1013,19 @@ class Porte(Hote):
                                         "preuve": preuve(cle, "porte>firefox", alea_firefox, alea)})
             reponse = await asyncio.wait_for(lire_websocket(lecteur, ecrivain), 10)
             reconnue = bool(reponse) and preuve_valide(cle, reponse.get("preuve"), "firefox>porte", alea_firefox, alea)
+        # Une seule extension par place : si la place est prise par une liaison
+        # vivante (un autre Firefox, un autre profil), le nouveau venu attend
+        # son tour (il refrappera) sans éjecter l'autre ; sinon les deux se
+        # chasseraient en boucle
+        place = self.lien if reconnue else self.attente
+        if place is not None and not place.is_closing():
+            return
         if reconnue:
-            ancien, self.lien = self.lien, ecrivain
+            self.lien = ecrivain
             ecrire_websocket(ecrivain, {"type": "bonjour", "version": VERSION, "occupe": False})
         else:
-            ancien, self.attente = self.attente, ecrivain
+            self.attente = ecrivain
             ecrire_websocket(ecrivain, {"type": "non-appaire", "version": VERSION})
-        if ancien is not None and ancien is not ecrivain:
-            ancien.close()
         self.signaler()
         try:
             while True:

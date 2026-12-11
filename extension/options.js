@@ -67,6 +67,7 @@ const TEXTES = {
     etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude Code » ci-dessous.",
     etatMaj: "● Le pont doit être mis à jour : refais la connexion ci-dessous (même prompt, il remplace l'ancien).",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
+    etatAppairer: "● Claude est là, par la boucle locale : demande-lui une action dans Firefox, puis compare le code affiché des deux côtés avant de cliquer « Autoriser ».",
     aproposIntro: "Goupil laisse Claude piloter ton Firefox de tous les jours, à travers un petit programme local, le pont. Rien n'est envoyé au projet ; ce que Claude lit part chez le fournisseur de l'IA par ton propre client Claude.",
     version: "Version", auteur: "Auteur", licence: "Licence", code: "Code source", soutien: "Soutenir le projet",
     credits: "Le pont n'utilise que la bibliothèque standard de Python. Icônes : Skollforge.",
@@ -76,6 +77,7 @@ const TEXTES = {
     badgePause: "en pause (clic sur l'icône pour reprendre)",
     badgeMaj: "le pont installé n'est pas celui qu'attend l'extension",
     badgeOccupe: "un autre Firefox utilise déjà le pont",
+    badgeAppairer: "Claude est là (boucle locale), appairage à faire",
     fonctionnement: "Fonctionnement",
     fonctionnementTexte: "Firefox lance lui-même goupil.py (« native messaging ») et l'arrête en se fermant. Claude Code le joint par une prise privée, dans un dossier que seul ton compte peut ouvrir. Aucun port réseau, aucun serveur, aucune donnée envoyée au projet.",
     securite: "Sécurité",
@@ -106,6 +108,7 @@ const TEXTES = {
     etatOff: "● Not connected to Claude yet: see “Connect to Claude Code” below.",
     etatMaj: "● The bridge needs an update: connect again below (same prompt, it replaces the old one).",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
+    etatAppairer: "● Claude is here, through the local loopback: ask it for a Firefox action, then compare the code shown on both sides before clicking “Allow”.",
     aproposIntro: "Goupil lets Claude drive your everyday Firefox through a small local program, the bridge. Nothing is sent to the project; what Claude reads goes to the AI provider through your own Claude client.",
     version: "Version", auteur: "Author", licence: "License", code: "Source code", soutien: "Support the project",
     credits: "The bridge only uses Python's standard library. Icons: Skollforge.",
@@ -115,6 +118,7 @@ const TEXTES = {
     badgePause: "paused (click the icon to resume)",
     badgeMaj: "the installed bridge is not the one this extension expects",
     badgeOccupe: "another Firefox already uses the bridge",
+    badgeAppairer: "Claude is here (local loopback), pairing needed",
     fonctionnement: "How it works",
     fonctionnementTexte: "Firefox itself starts goupil.py (“native messaging”) and stops it when it closes. Claude Code reaches it through a private socket, in a folder only your account can open. No network port, no server, no data sent to the project.",
     securite: "Security",
@@ -159,6 +163,7 @@ async function afficherEtat() {
   let e;
   try { e = await browser.runtime.sendMessage({ type: "etat" }); } catch { return; }
   const [texte, ok] = e.enPause ? [T.etatPause, false]
+    : e.aAppairer ? [T.etatAppairer, false]
     : !e.connecte ? [T.etatOff, false]
       : e.occupe ? [T.etatOccupe, false]
         : e.versionPont !== e.versionPontAttendue ? [T.etatMaj, false]
