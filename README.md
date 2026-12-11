@@ -406,8 +406,8 @@ projects going.
 - **Reviewed by**: 6 AI reviewers Claude Opus 5.5, Anthropic (quality, performance,
   security, privileges, privacy, personal data) · non-Anthropic reviewer
   Qwen3-Coder, Alibaba, run locally (security and quality) · tools Bandit,
-  Ruff, ShellCheck, deadnix, gitleaks, statix — full review of v0.3.0,
-  12/10/2026: 7 critical or important issues found, 7 fixed.
+  Ruff, ShellCheck, Semgrep, gitleaks — full review of v0.4.0, 12/11/2026:
+  7 critical or important issues found, 7 fixed.
 
 \* *AI-assisted development, under the supervision of a human who steers,
 tests and validates.*
