@@ -1,12 +1,12 @@
 {
   "format": 1,
-  "commit": "fbf58bf00dad9760c7df0e0431d6899c1c12fc68",
-  "empreinte": "757b8495be1f46c778628ec51c2a1d184f95ddc72744a620308d2a9aec55c2d7",
+  "commit": "c200df103f49ed2a1e47faa74c0d6ac704faafb6",
+  "empreinte": "ac3b36b759c5ed0026bc811d5be5a804f54acc6cdb7eb4206986062280dcab6f",
   "date": "2026-12-11",
   "niveau": "push",
   "version": "v0.5.0",
   "relecteurs": [
-    "Claude Opus 5.5 — sécurité"
+    "Claude Opus 5.5 — qualité"
   ],
   "outils": [
     "gitleaks 8.30.1",
@@ -15,8 +15,8 @@
   ],
   "trouves": {
     "critique": 0,
-    "important": 0,
-    "mineur": 4,
+    "important": 1,
+    "mineur": 5,
     "suggestion": 0
   },
   "ouverts": {
