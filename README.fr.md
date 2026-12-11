@@ -425,10 +425,9 @@ projets.
   Skollforge · © Skollforge — vibe coding 2026\*
 - 95 % vibe coding.
 - **Relu par** : 6 relecteurs IA Claude Opus 5.5, Anthropic (qualité, performance,
-  sécurité, privilèges, confidentialité, infos personnelles) · relecteur hors
-  Anthropic Qwen3-Coder, Alibaba, en local (sécurité et qualité) · outils
-  Bandit, Ruff, ShellCheck, Semgrep, gitleaks — relecture complète de la
-  v0.4.0, 11/12/2026 : 7 problèmes critiques ou importants trouvés, 7 corrigés.
+  sécurité, privilèges, confidentialité, infos personnelles) · outils Bandit,
+  Ruff, ShellCheck, Semgrep, gitleaks — relecture complète de la v0.5.0,
+  11/12/2026 : 7 problèmes critiques ou importants trouvés, 7 corrigés.
 
 \* *Développement assisté par IA, sous la supervision d'un humain qui
 oriente, teste et valide.*

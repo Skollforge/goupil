@@ -1825,8 +1825,12 @@ def entree_claude(claude: str) -> Optional[bool]:
     # Même règle que est_goupil, sur la commande et les arguments affichés
     commande = re.search(r"^\s*Command:\s*(.+?)\s*$", r.stdout, re.MULTILINE)
     arguments = re.search(r"^\s*Args:\s*(.*?)\s*$", r.stdout, re.MULTILINE)
+    ligne = arguments.group(1) if arguments else ""
+    # Les arguments sont affichés séparés par des espaces : un chemin à espace
+    # (ancienne forme « python3 …/goupil/goupil.py mcp ») se lit sur la ligne entière
+    premier = re.search(r"^(.*/goupil/goupil\.py)(\s|$)", ligne)
     return est_goupil({"command": commande.group(1) if commande else "",
-                       "args": arguments.group(1).split() if arguments else []})
+                       "args": [premier.group(1)] if premier else ligne.split()})
 
 
 # Claude Desktop en Flatpak : SEULEMENT ces identifiants. Toute appli Flatpak,
@@ -1902,8 +1906,15 @@ def ouvrir_dossier(dossier: Path) -> int:
     remplacerait un dossier par un lien entre deux étapes ne peut plus nous
     faire lire ici et écrire ailleurs. Lève OSError en cas de doute."""
     maison = Path.home()
-    if dossier != maison and maison not in dossier.parents:
-        return os.open(dossier, os.O_RDONLY | os.O_DIRECTORY)   # hors du dossier personnel : système
+    applis = maison / ".var" / "app"
+    if applis not in dossier.parents:
+        # Hors des dossiers d'applis Flatpak (~/.config, ~, système) : personne
+        # d'autre n'y écrit ; un ~/.config en lien (stow, autre disque) est permis.
+        fd = os.open(dossier, os.O_RDONLY | os.O_DIRECTORY)
+        if maison in dossier.parents and os.fstat(fd).st_uid != os.getuid():
+            os.close(fd)
+            raise PermissionError(f"{dossier} n'est pas à toi")
+        return fd
     fd = os.open(maison, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for morceau in dossier.relative_to(maison).parts:
@@ -1988,7 +1999,7 @@ def enregistrer_json(chemin: Path, commande: list[str], avec_type: bool) -> str:
         return "illisible"
     try:
         return poser_entree(dossier_fd, chemin.name, commande, avec_type)
-    except OSError:
+    except (OSError, ValueError):   # ValueError : caractère invalide impossible à réécrire
         return "illisible"
     finally:
         os.close(dossier_fd)
@@ -2023,7 +2034,7 @@ def retirer_json(chemin: Path) -> bool:
         del donnees["mcpServers"][NOM_MCP]
         ecrire_config(dossier_fd, chemin.name, donnees, mode)
         return True
-    except OSError:
+    except (OSError, ValueError):
         return False
     finally:
         os.close(dossier_fd)

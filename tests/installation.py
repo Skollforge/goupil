@@ -126,9 +126,20 @@ vrai = MAISON / "vrai-dossier"
 vrai.mkdir()
 (vrai / "c.json").write_text(json.dumps({"jeton": "SECRET"}))
 (MAISON / "dossier-lien").symlink_to(vrai)
-verifier("dossier intermédiaire en lien : refusé, rien écrit",
-         g.enregistrer_json(MAISON / "dossier-lien/c.json", [lanceur], False) == "illisible"
-         and "firefox" not in (vrai / "c.json").read_text())
+appli = MAISON / ".var/app/io.github.Skollforge.ClaudeDesktop/config"
+(appli / "Claude-vrai").mkdir(parents=True)
+(appli / "Claude-vrai/c.json").write_text(json.dumps({"jeton": "SECRET"}))
+(appli / "Claude-lien").symlink_to(appli / "Claude-vrai")
+verifier("sous ~/.var/app, dossier intermédiaire en lien : refusé, rien écrit",
+         g.enregistrer_json(appli / "Claude-lien/c.json", [lanceur], False) == "illisible"
+         and "firefox" not in (appli / "Claude-vrai/c.json").read_text())
+verifier("hors de ~/.var/app, dossier en lien (stow) : permis",
+         g.enregistrer_json(MAISON / "dossier-lien/c.json", [lanceur], False) == "ajoute"
+         and "firefox" in (vrai / "c.json").read_text())
+bizarre = MAISON / "bizarre.json"
+bizarre.write_text('{"x": "\\ud800"}')
+verifier("caractère invalide dans la config : « illisible », pas de plantage",
+         g.enregistrer_json(bizarre, [lanceur], False) == "illisible" and not g.retirer_json(bizarre))
 gros = MAISON / "gros.json"
 with open(gros, "wb") as f:
     f.truncate(g.TAILLE_MAX_CONFIG + 1)
@@ -150,14 +161,15 @@ class Sortie:
 reponses = {"lanceur": Sortie(0, sortie_cli("/h/.local/share/goupil/goupil-mcp", "")),
             "nixos": Sortie(0, sortie_cli("goupil", "mcp")),
             "ancien": Sortie(0, sortie_cli("/usr/bin/python3", "/h/.local/share/goupil/goupil.py mcp")),
+            "espace": Sortie(0, sortie_cli("/usr/bin/python3", "/home/a b/.local/share/goupil/goupil.py mcp")),
             "etranger": Sortie(0, sortie_cli("/opt/autre/firefox-mcp", "--goupil goupil mcp")),
             "absent": Sortie(1, "")}
 resultats = {}
 for cas, sortie in reponses.items():
     g.claude_cmd = lambda *a, _s=sortie: _s
     resultats[cas] = g.entree_claude("claude")
-verifier("Claude Code : entrée reconnue d'après Command/Args (lanceur, NixOS, ancienne, étrangère, absente)",
-         resultats == {"lanceur": True, "nixos": True, "ancien": True, "etranger": False, "absent": None}, resultats)
+verifier("Claude Code : entrée reconnue d'après Command/Args (lanceur, NixOS, ancienne, avec espace, étrangère, absente)",
+         resultats == {"lanceur": True, "nixos": True, "ancien": True, "espace": True, "etranger": False, "absent": None}, resultats)
 
 # --- CLI embarquée -------------------------------------------------------------
 verifier("jamais une CLI rangée sous ~/.var/app (appli piège)", g.trouver_claude() is None, g.trouver_claude())
