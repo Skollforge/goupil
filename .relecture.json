@@ -1,68 +1,66 @@
 {
   "format": 1,
-  "commit": "a3e5710a73032e59a7bcab4dcef670d4270747dc",
-  "empreinte": "7731dd50c83d520b77213d5b157560c1bfb253d0e4024ee906932766ac22ac67",
+  "commit": "1ea6911541517284b329a3c5db66d282dc777d4a",
+  "empreinte": "3c2f279a63b733b9877b8efaae298319f717557e397942d6d2432f94c67e4fe5",
   "date": "2026-12-11",
   "niveau": "complet",
-  "version": "v0.4.0",
+  "version": "v0.5.0",
   "relecteurs": [
     "Claude Opus 5.5 — qualité",
     "Claude Opus 5.5 — performance",
     "Claude Opus 5.5 — sécurité",
     "Claude Opus 5.5 — privilèges",
     "Claude Opus 5.5 — confidentialité",
-    "Claude Opus 5.5 — infos personnelles",
-    "Qwen3-Coder, Alibaba, en local — sécurité et qualité"
+    "Claude Opus 5.5 — infos personnelles"
   ],
   "outils": [
     "gitleaks 8.30.1",
     "Ruff 0.15.14",
     "Bandit 1.9.4",
-    "ShellCheck",
+    "ShellCheck 0.11.0",
     "Semgrep"
   ],
   "trouves": {
-    "critique": 4,
-    "important": 3,
-    "mineur": 19,
-    "suggestion": 5
+    "critique": 2,
+    "important": 5,
+    "mineur": 13,
+    "suggestion": 1
   },
   "ouverts": {
     "critique": 0,
     "important": 0,
-    "mineur": 1,
-    "suggestion": 2
+    "mineur": 0,
+    "suggestion": 0
   },
   "derniere_complete": {
     "date": "2026-12-11",
-    "version": "v0.4.0",
+    "version": "v0.5.0",
     "relecteurs": [
       "Claude Opus 5.5 — qualité",
       "Claude Opus 5.5 — performance",
       "Claude Opus 5.5 — sécurité",
       "Claude Opus 5.5 — privilèges",
       "Claude Opus 5.5 — confidentialité",
-      "Claude Opus 5.5 — infos personnelles",
-      "Qwen3-Coder, Alibaba, en local — sécurité et qualité"
+      "Claude Opus 5.5 — infos personnelles"
     ],
     "outils": [
       "gitleaks 8.30.1",
       "Ruff 0.15.14",
       "Bandit 1.9.4",
-      "ShellCheck",
+      "ShellCheck 0.11.0",
       "Semgrep"
     ],
     "trouves": {
-      "critique": 4,
-      "important": 3,
-      "mineur": 19,
-      "suggestion": 5
+      "critique": 2,
+      "important": 5,
+      "mineur": 13,
+      "suggestion": 1
     },
     "ouverts": {
       "critique": 0,
       "important": 0,
-      "mineur": 1,
-      "suggestion": 2
+      "mineur": 0,
+      "suggestion": 0
     }
   },
   "rapport": "privé (hors dépôt)"
