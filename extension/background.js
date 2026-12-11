@@ -38,6 +38,7 @@ let enPause = false;
 let delaiReconnexion = 2000;
 let minuteurReconnexion = null;
 let tentative = false;        // un essai de la boucle locale est en cours
+let toursBoucle = 0;          // compte les tours de la boucle (ports de repli : un tour sur six)
 let natifSuspenduJusqua = 0;  // pont déclaré mais qui ne démarre pas : on le laisse tranquille 5 min
 let sitesInterdits = [];      // domaines où Goupil refuse d'agir
 
@@ -109,9 +110,14 @@ async function essayerBoucle() {
   if (enPause || hote || tentative) return;
   tentative = true;
   let candidat = null;
+  // Chaque porte fermée laisse une erreur rouge dans la console de
+  // l'extension (Firefox l'écrit d'office). Claude ouvre la porte principale
+  // dès qu'elle est libre : on ne frappe donc qu'à elle, et on ne fait le
+  // tour des ports de repli qu'une fois sur six (environ chaque minute).
+  const ports = toursBoucle++ % 6 === 0 ? PORTS_BOUCLE : PORTS_BOUCLE.slice(0, 1);
   try {
     const cle = await lireCleBoucle();
-    for (const port of PORTS_BOUCLE) {
+    for (const port of ports) {
       const r = await brancherBoucle(port, cle);
       if (!r) continue;
       if (r.reconnu) {
@@ -467,7 +473,7 @@ let demanderAccord = async (code = "") => {
   try {
     const fenetre = await browser.windows.create({
       url: browser.runtime.getURL("autoriser.html") + (code ? `?code=${encodeURIComponent(code)}` : ""),
-      type: "popup", width: 480, height: code ? 470 : 380, focused: true,
+      type: "popup", width: 500, height: code ? 600 : 420, focused: true,
     });
     demande.fenetreId = fenetre.id;
     if (accordEnCours !== demande) browser.windows.remove(fenetre.id).catch(() => {});

@@ -2,6 +2,7 @@
 <!--
   autoriser.html — la question posée une fois, quand un client Claude veut
   se servir de Goupil : « Autoriser / Refuser ». Fermer la fenêtre = refuser.
+  Par la boucle locale, elle montre aussi le code de l'appairage.
 -->
 <html>
 <head>
@@ -24,18 +25,24 @@
     #autoriser { background: var(--accent); border-color: var(--accent); color: #fff; }
     #code { font: 600 30px/1.2 ui-monospace, monospace; letter-spacing: 3px; text-align: center;
             margin: 6px 0; padding: 8px; border: 1px solid var(--bord); border-radius: 8px; }
+    /* Bandeau : on doit voir d'un coup d'œil que la fenêtre vient de Firefox */
+    .bandeau { margin: -18px -22px 14px; padding: 8px 22px; background: var(--accent); color: #fff;
+               font-weight: 600; font-size: 14px; }
+    .consigne { font-weight: 600; }
   </style>
 </head>
 <body>
+  <div class="bandeau" data-t="bandeau"></div>
   <header><img src="icone.svg" alt=""><h1 data-t="titre"></h1></header>
-  <p data-t="question"></p>
+  <p id="question" data-t="question"></p>
   <div id="bloc-code" hidden>
     <p data-t="codeIntro"></p>
     <p id="code"></p>
-    <p class="doux" data-t="codeConsigne"></p>
+    <p class="consigne" data-t="codeConsigne"></p>
   </div>
   <p class="doux" data-t="portee"></p>
   <p class="doux" data-t="prudence"></p>
+  <p class="doux" id="decompte"></p>
   <div class="boutons">
     <button id="refuser" data-t="refuser" autofocus></button>
     <button id="autoriser" data-t="autoriser"></button>

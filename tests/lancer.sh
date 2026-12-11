@@ -96,7 +96,8 @@ cat >>"$TMP/extension2/background.js" <<'FIN'
 
 // --- ajouté par tests/lancer.sh ---
 demanderAccord = async (code) => {
-  await fetch(`http://127.0.0.1:47701/code-${String(code).replace(" ", "-")}`).catch(() => {});
+  // Sans attendre la réponse : une requête qui traîne ne doit pas bloquer l'appairage
+  fetch(`http://127.0.0.1:47701/code-${String(code).replace(" ", "-")}`).catch(() => {});
   return true;
 };
 FIN
