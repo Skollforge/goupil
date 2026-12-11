@@ -43,7 +43,7 @@ let minuteurReconnexion = null;
 let tentative = false;        // un essai de la boucle locale est en cours
 let appaire = false;          // un secret de la boucle locale est enregistré (appairé avec Claude)
 let natifSuspenduJusqua = 0;  // pont déclaré mais qui ne démarre pas (ou refusé par le système) : on le laisse tranquille
-let echecsNatif = 0;          // … de plus en plus longtemps : 30 s, 1 min, 2 min, puis 5 min au plus
+let echecsNatif = 0;          // … de plus en plus longtemps : 30 s, 1 min, 2 min, 4 min, puis 5 min au plus
 let sitesInterdits = [];      // domaines où Goupil refuse d'agir
 
 // Boucle locale (Firefox en Flatpak ou en Snap : il ne peut pas lancer le

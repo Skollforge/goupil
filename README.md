@@ -76,8 +76,8 @@ The tools have the **same names and parameters** as those of the official
 
 **Firefox as a Snap (Ubuntu)?** Before Goupil's window, a **system** window
 asks whether Firefox may start "goupil": click **"Allow"** with the mouse
-(the Enter key refuses, and the system remembers that refusal; running the
-installer again clears it).
+(the Enter key refuses, and the system remembers that refusal; to undo it:
+`installer --effacer-refus`, typed by you).
 
 That's it: no administrator password, no key to copy by hand.
 
@@ -144,7 +144,7 @@ and nothing else:
 | `goupil-mcp`, a launcher of a few lines | `~/.local/share/goupil/` | the command given to every Claude (inside a Flatpak, it starts the bridge on the host) |
 | `goupil.json`, the declaration to Firefox | `~/.mozilla/native-messaging-hosts/` and `~/.config/mozilla/native-messaging-hosts/` (Waterfox: `~/.waterfox/…`, LibreWolf: `~/.librewolf/…`), only for the browsers where Goupil is installed | tells Firefox: "the Goupil extension, and it alone, may start this program" |
 | a `firefox` entry in Claude Code | `~/.claude.json` (via `claude mcp add`, the system's or Claude Desktop's) | tells Claude Code how to reach the bridge |
-| a `firefox` entry in Claude Desktop | `claude_desktop_config.json` (previous version kept as `.avant-goupil`) | same, for the Claude Desktop chat |
+| a `firefox` entry in Claude Desktop | `claude_desktop_config.json` (only the `firefox` entry is added, nothing else is touched) | same, for the Claude Desktop chat |
 | `autorisation`, a random secret | `~/.config/goupil/` (readable by you only) | created when you click "Allow" |
 | `boucle`, the pairing secret | `~/.config/goupil/` (readable by you only) | Flatpak/Snap Firefox only, after pairing |
 
@@ -232,8 +232,8 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
   reads the manifest in `~/.mozilla/native-messaging-hosts/` **on the host
   machine** and starts the bridge **outside the sandbox**. The first time,
   the system asks the user and remembers the answer (`webextensions` table
-  of the permission store); `goupil.py etat` reports a refusal, `installer`
-  clears it.
+  of the permission store); `goupil.py etat` reports a refusal,
+  `installer --effacer-refus` clears it, and only on request.
 - **Claude clients in a Flatpak.** The `goupil-mcp` launcher detects the
   sandbox (`/.flatpak-info`): if it may start a program on the host
   (`flatpak-spawn --host`), the bridge runs there, next to Firefox;

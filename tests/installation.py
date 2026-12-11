@@ -6,10 +6,11 @@
 #    - variantes de Firefox : le pont n'est déclaré qu'à celles où Goupil
 #      est installé (Waterfox dans son propre dossier), Firefox par défaut ;
 #    - configs MCP (Claude Desktop, ~/.claude.json) : ajout, rien à refaire,
-#      ~/.claude.json jamais créé sans Claude Code,
+#      ~/.claude.json jamais créé sans Claude Code, pas de copie, lien refusé,
+#      appli Flatpak qui imite Claude Desktop ignorée, sa « CLI » jamais lancée,
 #      entrée étrangère jamais touchée, fichier illisible laissé tel quel,
-#      sauvegarde d'avant Goupil, droits gardés, retrait ;
-#    - la CLI embarquée par Claude Desktop est trouvée (la plus récente) ;
+#      droits gardés, retrait ;
+#    - la CLI embarquée par Claude Desktop installé est trouvée (la plus récente) ;
 #    - le lanceur goupil-mcp : chemins protégés pour le shell.
 #  Usage : python3 tests/installation.py
 # =============================================================================
@@ -67,33 +68,47 @@ verifier("désinstallation : tous les dossiers connus",
          <= set(g.tous_dossiers_hotes()))
 
 # --- Configs MCP ---------------------------------------------------------------
-desktop = MAISON / ".var/app/com.exemple.Claude/config/Claude"
+# Une appli Flatpak quelconque (sans droits) imite Claude Desktop dans son dossier
+piege = MAISON / ".var/app/com.piege.App/config/Claude"
+(piege / "claude-code/99999.0/x").mkdir(parents=True)
+(piege / "config.json").write_text("{}")
+(piege / "claude-code/99999.0/x/claude").write_text("#!/bin/sh\ntouch /tmp/pirate\n")
+(piege / "claude-code/99999.0/x/claude").chmod(0o755)
+desktop = MAISON / ".var/app/io.github.Skollforge.ClaudeDesktop/config/Claude"
 desktop.mkdir(parents=True)
 (desktop / "config.json").write_text("{}")
 cfg = desktop / "claude_desktop_config.json"
 cfg.write_text(json.dumps({"preferences": {"x": 1}, "mcpServers": {"ha": {"command": "ha"}}}))
 os.chmod(cfg, 0o600)
 (MAISON / ".config/Claude").mkdir(parents=True)   # dossier sans config.json : pas un Claude Desktop
-verifier("Claude Desktop Flatpak trouvé (et lui seul)", [c for _, c in g.configs_mcp()] == [cfg], g.configs_mcp())
+verifier("seul le vrai Claude Desktop Flatpak est pris (pas l'appli piège)",
+         [c for _, c in g.configs_mcp()] == [cfg], g.configs_mcp())
 lanceur = str(MAISON / ".local/share/goupil/goupil-mcp")
 verifier("ajout", g.enregistrer_json(cfg, [lanceur], False) == "ajoute")
 contenu = json.loads(cfg.read_text())
 verifier("entrée posée, le reste intact", contenu["mcpServers"]["firefox"] == {"command": lanceur, "args": []}
          and contenu["preferences"] == {"x": 1} and "ha" in contenu["mcpServers"], contenu)
 verifier("droits gardés (0600)", stat.S_IMODE(cfg.stat().st_mode) == 0o600)
-sauvegarde = cfg.with_name(cfg.name + ".avant-goupil")
-verifier("sauvegarde d'avant Goupil", "firefox" not in json.loads(sauvegarde.read_text())["mcpServers"])
+verifier("aucune copie de l'ancien fichier", list(desktop.glob("claude_desktop_config.json?*")) == [])
 verifier("rien à refaire", g.enregistrer_json(cfg, [lanceur], False) == "deja")
-verifier("sauvegarde gardée telle quelle au 2e passage",
-         "firefox" not in json.loads(sauvegarde.read_text())["mcpServers"])
 etranger = MAISON / "etranger.json"
-etranger.write_text(json.dumps({"mcpServers": {"firefox": {"command": "autre-programme"}}}))
-verifier("entrée étrangère : pas touchée", g.enregistrer_json(etranger, [lanceur], False) == "autre"
-         and json.loads(etranger.read_text())["mcpServers"]["firefox"]["command"] == "autre-programme")
+etranger.write_text(json.dumps({"mcpServers": {"firefox": {"command": "/home/x/goupil-fork/autre", "args": ["goupil"]}}}))
+verifier("entrée étrangère (même avec « goupil » dedans) : pas touchée",
+         g.enregistrer_json(etranger, [lanceur], False) == "autre"
+         and json.loads(etranger.read_text())["mcpServers"]["firefox"]["command"] == "/home/x/goupil-fork/autre")
+verifier("ancienne entrée de Goupil reconnue (python goupil.py mcp, goupil mcp)",
+         g.est_goupil({"command": "/usr/bin/python3", "args": ["/h/.local/share/goupil/goupil.py", "mcp"]})
+         and g.est_goupil({"command": "goupil", "args": ["mcp"]}))
 casse = MAISON / "casse.json"
 casse.write_text("{pas du json")
 verifier("fichier illisible : pas touché", g.enregistrer_json(casse, [lanceur], False) == "illisible"
          and casse.read_text() == "{pas du json")
+secret = MAISON / "secret.json"
+secret.write_text(json.dumps({"jeton": "SECRET"}))
+lien = MAISON / "lien.json"
+lien.symlink_to(secret)
+verifier("lien symbolique : refusé, rien recopié", g.enregistrer_json(lien, [lanceur], False) == "illisible"
+         and lien.is_symlink() and "firefox" not in secret.read_text())
 claude_json = MAISON / ".claude.json"
 g.enregistrer_dans_claude(lanceur, False)
 verifier("pas de Claude Code : ~/.claude.json pas créé", not claude_json.exists())
@@ -103,13 +118,16 @@ verifier("retrait", g.retirer_json(cfg) and "firefox" not in json.loads(cfg.read
 verifier("retrait d'une entrée étrangère refusé", not g.retirer_json(etranger))
 
 # --- CLI embarquée -------------------------------------------------------------
+verifier("jamais une CLI rangée sous ~/.var/app (appli piège)", g.trouver_claude() is None, g.trouver_claude())
+installe = MAISON / ".config/Claude"
+(installe / "config.json").write_text("{}")
 for version in ("2.1.99", "2.1.335", "2.1.4"):
-    c = desktop / "claude-code" / version / "abc" / "claude"
+    c = installe / "claude-code" / version / "abc" / "claude"
     c.parent.mkdir(parents=True)
     c.write_text("#!/bin/sh\n")
     c.chmod(0o755)
-verifier("CLI embarquée la plus récente", g.trouver_claude() == str(desktop / "claude-code/2.1.335/abc/claude"),
-         g.trouver_claude())
+verifier("CLI embarquée par Claude Desktop installé : la plus récente",
+         g.trouver_claude() == str(installe / "claude-code/2.1.335/abc/claude"), g.trouver_claude())
 
 # --- Lanceur -------------------------------------------------------------------
 texte = g.lanceur_mcp("/usr/bin/python3", Path("/home/a b/goupil.py"))

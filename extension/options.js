@@ -20,7 +20,7 @@ function prompt(fr) {
 2. Vérifie son empreinte SHA-256. Si elle ne correspond pas, arrête tout, efface ce fichier .new sans le lancer et préviens-moi :
    echo "${sha256}  $HOME/.local/share/goupil/goupil.py.new" | sha256sum -c -
 
-3. Lance l'installation (elle met le pont à sa place et efface le .new). Elle attend que je clique « Autoriser » (avec un Firefox Snap, d'abord dans une fenêtre du système) : laisse-lui jusqu'à 2 minutes et transmets-moi ses consignes.
+3. Lance l'installation (elle met le pont à sa place et efface le .new). Elle attend que je clique « Autoriser » (avec un Firefox Snap, d'abord dans une fenêtre du système) : laisse-lui jusqu'à 4 minutes (délai de la commande : 240 000 ms) et transmets-moi ses consignes.
    python3 ${fichier} installer
    Si python3 est introuvable et que tu tournes dans un bac à sable Flatpak, remplace « python3 » par « flatpak-spawn --host python3 ». Sinon, dis-moi d'installer Python 3 et arrête-toi.
 
@@ -35,7 +35,7 @@ Code source et explications : https://github.com/Skollforge/goupil (licence MIT)
 2. Check its SHA-256 fingerprint. If it does not match, stop, delete that .new file without running it, and tell me:
    echo "${sha256}  $HOME/.local/share/goupil/goupil.py.new" | sha256sum -c -
 
-3. Run the installer (it puts the bridge in place and deletes the .new file). It waits for me to click "Allow" (with a Snap Firefox, first in a system window): give it up to 2 minutes and pass its instructions on to me.
+3. Run the installer (it puts the bridge in place and deletes the .new file). It waits for me to click "Allow" (with a Snap Firefox, first in a system window): give it up to 4 minutes (command timeout: 240000 ms) and pass its instructions on to me.
    python3 ${fichier} installer
    If python3 is not found and you are running inside a Flatpak sandbox, replace "python3" with "flatpak-spawn --host python3". Otherwise, ask me to install Python 3 and stop.
 
