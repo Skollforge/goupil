@@ -48,7 +48,7 @@ The tools have the **same names and parameters** as those of the official
 
 | Platform | State |
 |---|---|
-| **Linux** + Claude Code | ✅ works (regular Firefox) · Snap and Flatpak Firefox: supported by design, not yet tested |
+| **Linux** + Claude Code | ✅ works (regular Firefox) |
 | Firefox as a Flatpak | ⚠️ not tested yet (Firefox 157+ and `xdg-native-messaging-proxy` required) |
 | Claude Desktop | ⏳ planned (`.mcpb` bundle) |
 | Windows, macOS | ⏳ planned, not supported yet |
@@ -232,9 +232,10 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
   received from outside is ever executed.
 - **Fingerprint.** `outils/empreinte.sh` engraves the SHA-256 fingerprint
   of `pont/goupil.py` into `extension/empreinte.js`. The prompt contains
-  it, and the tests check that it is up to date. The extension and the
-  bridge always share the same version number; if the installed bridge has
-  a different version, the badge turns **MAJ** (update needed).
+  it, and the tests check that it is up to date. It also carries the
+  bridge version the extension expects; if the installed bridge has another
+  version, the badge turns **MAJ** (update needed). The extension can move
+  on without the bridge changing (0.3.1 still uses bridge 0.3.0).
 
 ## Security in detail
 

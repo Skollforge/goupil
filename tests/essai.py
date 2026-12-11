@@ -12,6 +12,7 @@
 # =============================================================================
 import hashlib
 import json
+import tomllib
 import os
 import re
 import socket
@@ -119,6 +120,8 @@ def empreinte():
     # L'extension peut avancer seule (correctif sans toucher au pont) : ce qui
     # compte, c'est que l'empreinte annonce la version du pont livré.
     verifier("empreinte.js annonce la version du pont", f'version: "{version}"' in texte, version)
+    projet = tomllib.loads((ICI / "pyproject.toml").read_text())["project"]["version"]
+    verifier("pyproject.toml a la version du pont", projet == version, projet)
 
 
 def outils():
