@@ -27,11 +27,12 @@
 #  « goupil.py mcp » qui tient la porte : il écoute sur 127.0.0.1 (et
 #  seulement là), l'extension vient s'y brancher (WebSocket).
 #    Claude Code ⇄ goupil.py mcp ⇄ 127.0.0.1:47610 ⇄ Firefox
-#  La première fois, un échange de clés X25519 donne un code à 6 chiffres,
-#  affiché dans Claude ET dans Firefox : on n'accepte que s'ils sont égaux
-#  (un intermédiaire obtiendrait forcément un code différent). Ensuite, un
-#  secret commun : chacun prouve à l'autre qu'il le connaît, sans jamais
-#  l'envoyer.
+#  La première fois, un échange de clés X25519 donne deux codes à 6
+#  chiffres : celui de Claude, que l'utilisateur tape dans Firefox, puis
+#  celui de Firefox, qu'il donne à Claude (outil goupil_appairer). Un
+#  intermédiaire obtiendrait d'autres codes. Ensuite, un secret commun :
+#  chacun prouve à l'autre qu'il le connaît (preuve liée au port), sans
+#  jamais l'envoyer.
 #
 #  Sécurité :
 #    - trajet direct : aucun port réseau ; boucle locale : 127.0.0.1
@@ -992,6 +993,7 @@ class Porte(Hote):
         self.attente_depuis = 0.0
         self.relais: Any = None                # client Claude qui mène l'appairage en cours
         self.relais_jusqua = 0.0               # … jusqu'à cette heure au plus (pas de blocage sans fin)
+        self.appairages_jusqua = 0.0           # pas de nouvel appairage avant cette heure
         self.changement = asyncio.Event()      # une extension arrive ou s'en va
 
     def pret(self) -> bool:
@@ -1143,11 +1145,13 @@ class Porte(Hote):
             type_ = message.get("type")
             if type_ == "appairage1":
                 if self.relais_actif() is not None:
-                    raison = "Un autre appairage est déjà en cours : réessaie dans quelques minutes."
+                    raison = "en-cours"
+                elif time.monotonic() < self.appairages_jusqua:
+                    raison = "trop-tot"   # pas une rafale de fenêtres dans Firefox
                 elif self.attente is None or self.attente.is_closing():
-                    raison = ("Firefox est déjà appairé (relance Claude)." if self.pret()
-                              else "Firefox n'est pas joignable.")
+                    raison = "deja-appaire" if self.pret() else "absent"
                 else:
+                    self.appairages_jusqua = time.monotonic() + 20
                     self.relais = repondre
                     self.relais_jusqua = time.monotonic() + DELAI_APPAIRAGE + 30
                     ecrire_websocket(self.attente, filtrer_appairage(message))
@@ -1158,6 +1162,8 @@ class Porte(Hote):
                     ecrire_websocket(self.attente, filtrer_appairage(message))
                 if type_ in ("appairage-fini", "appairage-refus"):
                     self.relais = None
+                if type_ == "appairage-fini":
+                    self.appairages_jusqua = 0.0   # réussi : pas de pause
 
         try:
             if cle:
@@ -1281,11 +1287,14 @@ def demander_a_firefox(methode: str, params: dict) -> Any:
             raise ErreurPilote(
                 "🔐 Premier branchement de Goupil par la boucle locale (Firefox en Flatpak ou en "
                 "Snap). Firefox ouvre une fenêtre « Goupil » qui demande un code. Donne à "
-                f"l'utilisateur ce code, à taper dans cette fenêtre : {code}. Firefox lui "
-                "affichera alors un second code : demande-le-lui, puis appelle l'outil "
-                "goupil_appairer avec ce code (ne l'invente jamais). Si aucune fenêtre "
-                "n'apparaît dans Firefox, ou si elle refuse le code, abandonne : un autre "
-                "programme s'interpose.")
+                f"l'utilisateur ce code, à taper dans cette fenêtre : {code}. Dis-lui de "
+                "vérifier que c'est bien une fenêtre de FIREFOX (bandeau orange « Firefox · "
+                "Goupil », adresse moz-extension://…/appairer.html en haut) : une fenêtre "
+                "qui ne vient pas de Firefox est un piège, il doit la fermer sans rien taper. "
+                "Firefox lui affichera alors un second code : demande-le-lui, puis appelle "
+                "l'outil goupil_appairer avec ce code (ne l'invente jamais). Si aucune "
+                "fenêtre n'apparaît dans Firefox, ou si elle refuse le code, abandonne : un "
+                "autre programme s'interpose.")
         if accueil.get("firefox") != "pret" or not accueil.get("reconnu"):
             s.close()
             raise FirefoxAbsent(
@@ -1419,6 +1428,12 @@ class Appairage:
 
 _appairage_verrou = threading.Lock()
 _appairage: list = [None]
+RAISONS_APPAIRAGE = {
+    "en-cours": "un autre appairage est déjà en cours, réessaie dans quelques minutes.",
+    "trop-tot": "un appairage vient d'être tenté, réessaie dans 20 secondes.",
+    "deja-appaire": "Firefox est déjà appairé avec un autre secret (relance Claude).",
+    "absent": "Firefox n'est pas joignable.",
+}
 
 
 def terminer_appairage(a: Appairage, message: Optional[dict] = None) -> None:
@@ -1475,7 +1490,13 @@ def lancer_appairage(s: socket.socket, fichier: Any) -> str:
                                     "engagement": hashlib.sha256(publique + alea).hexdigest()})
             reponse = lire_ligne(fichier)
             if reponse.get("type") == "appairage-impossible":
-                raise ErreurPilote(f"Appairage impossible : {reponse.get('raison')}")
+                # Jamais le texte de la porte (pas encore authentifiée) : un
+                # message à nous, choisi d'après un mot-clé connu
+                raise ErreurPilote("Appairage impossible : " + RAISONS_APPAIRAGE.get(
+                    reponse.get("raison"), "la porte a refusé."))
+            if reponse.get("type") == "appairage-refus":
+                raise ErreurPilote("Firefox refuse un nouvel appairage pour l'instant (un appairage vient "
+                                   "d'être abandonné) : réessaie dans une minute.")
             if reponse.get("type") != "appairage2":
                 raise ErreurPilote("Firefox n'a pas répondu à la demande d'appairage.")
             cle_firefox = bytes.fromhex(str(reponse.get("cle")))
