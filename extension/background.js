@@ -635,6 +635,7 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
       const avaitCle = !!(await lireCleBoucle());
       await browser.storage.local.remove("cleBoucle");   // la boucle locale devra refaire l'appairage
       appaire = false;
+      majBadge();
       const etaitConnecte = connecte;
       if (hote && connecte) hote.postMessage({ type: "revoquer" });
       if (hote instanceof LienBoucle) relancer(hote);
