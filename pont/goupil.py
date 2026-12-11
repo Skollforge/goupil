@@ -22,8 +22,21 @@
 #  Le trajet d'une demande :
 #    Claude Code ⇄ goupil.py mcp ⇄ prise privée ⇄ goupil.py hôte ⇄ Firefox
 #
+#  Trajet de secours, la « boucle locale » : quand Firefox ne peut pas lancer
+#  l'hôte lui-même (Firefox en Flatpak ou en Snap, le plus souvent), c'est
+#  « goupil.py mcp » qui tient la porte : il écoute sur 127.0.0.1 (et
+#  seulement là), l'extension vient s'y brancher (WebSocket).
+#    Claude Code ⇄ goupil.py mcp ⇄ 127.0.0.1:47610 ⇄ Firefox
+#  La première fois, un échange de clés X25519 donne un code à 6 chiffres,
+#  affiché dans Claude ET dans Firefox : on n'accepte que s'ils sont égaux
+#  (un intermédiaire obtiendrait forcément un code différent). Ensuite, un
+#  secret commun : chacun prouve à l'autre qu'il le connaît, sans jamais
+#  l'envoyer.
+#
 #  Sécurité :
-#    - aucun port réseau : rien n'écoute sur 127.0.0.1 ni ailleurs ;
+#    - trajet direct : aucun port réseau ; boucle locale : 127.0.0.1
+#      seulement, jamais joignable depuis une autre machine, et rien n'y
+#      passe sans le secret de l'appairage ;
 #    - la prise vit dans $XDG_RUNTIME_DIR/goupil/ (dossier 700) : seul ton
 #      compte peut la joindre (pas les autres comptes, pas les applis Flatpak
 #      à qui on ne l'a pas ouverte) ;
@@ -40,6 +53,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
 import hmac
 import itertools
 import json
@@ -57,7 +72,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 NOM_HOTE = "goupil"                       # nom de l'hôte natif pour Firefox
 ID_EXTENSION = "goupil@skollforge.github.io"
@@ -67,6 +82,13 @@ DELAI_ACTION = 90.0          # une action dans Firefox (page lente comprise)
 DELAI_AUTORISATION = 120.0   # le temps de cliquer « Autoriser » dans Firefox
 TAILLE_MAX_VERS_FIREFOX = 1_000_000   # Firefox refuse les messages du pont au-delà de 1 Mo
 DELAI_ATTENTE_HOTE = 45.0    # installer : le temps que Firefox lance l'hôte (il réessaie toutes les 10 s)
+
+# Boucle locale : port fixe, puis 3 de repli si un autre programme le tient
+# déjà (l'extension les essaie dans le même ordre). Zone non attribuée par
+# l'IANA, aucun n'est bloqué par Firefox.
+PORTS_BOUCLE = (47610, 47611, 47612, 47613)
+DELAI_ATTENTE_FIREFOX = 12.0   # l'extension refrappe à la porte toutes les 10 s au plus
+TAILLE_MAX_MESSAGE = 2**26     # 64 Mo : une capture d'écran tient largement
 
 # Versions du protocole MCP comprises. Deux générations :
 #  - « moderne » (2026-07-28 et après) : sans poignée de main, chaque requête
@@ -180,6 +202,205 @@ def revoquer_autorisation() -> None:
         fichier_autorisation().unlink()
     except FileNotFoundError:
         pass
+
+
+# ---------------------------------------------------------------------------
+#  Boucle locale : le secret de l'appairage
+#
+#  Chemin volontairement FIXE (~/.config/goupil/boucle, sans $XDG_CONFIG_HOME) :
+#  un Claude en Flatpak a son propre $XDG_CONFIG_HOME, mais voit le même
+#  dossier personnel qu'un Claude classique ; tous partagent ainsi un seul
+#  appairage.
+# ---------------------------------------------------------------------------
+def fichier_cle_boucle() -> Path:
+    return Path.home() / ".config" / "goupil" / "boucle"
+
+
+def lire_cle_boucle() -> Optional[bytes]:
+    try:
+        valeur = bytes.fromhex(fichier_cle_boucle().read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return valeur if len(valeur) == 32 else None
+
+
+def ecrire_cle_boucle(cle: bytes) -> None:
+    dossier_prive(fichier_cle_boucle().parent)
+    ecrire_fichier(fichier_cle_boucle(), cle.hex() + "\n", 0o600)
+
+
+def effacer_cle_boucle() -> None:
+    try:
+        fichier_cle_boucle().unlink()
+    except FileNotFoundError:
+        pass
+
+
+def preuve(cle: bytes, etiquette: str, *morceaux: str) -> str:
+    """HMAC-SHA256 de « etiquette|morceau|… » : prouve qu'on connaît le secret
+    sans l'envoyer. L'étiquette dit QUI prouve à QUI : une preuve ne peut
+    pas être renvoyée dans l'autre sens."""
+    return hmac.new(cle, "|".join((etiquette,) + morceaux).encode(), hashlib.sha256).hexdigest()
+
+
+def preuve_valide(cle: bytes, recue: Any, etiquette: str, *morceaux: str) -> bool:
+    return isinstance(recue, str) and hmac.compare_digest(preuve(cle, etiquette, *morceaux), recue)
+
+
+# ---------------------------------------------------------------------------
+#  X25519 (RFC 7748, § 5) en Python pur : la bibliothèque standard n'a pas
+#  de courbes elliptiques. Pas à temps constant, mais les clés ne servent
+#  qu'une fois (un appairage) et ne quittent jamais la machine.
+# ---------------------------------------------------------------------------
+_P25519 = 2**255 - 19
+BASE_X25519 = (9).to_bytes(32, "little")
+
+
+def x25519(scalaire: bytes, point: bytes) -> bytes:
+    k = bytearray(scalaire)
+    k[0] &= 248
+    k[31] &= 127
+    k[31] |= 64
+    n = int.from_bytes(bytes(k), "little")
+    x1 = int.from_bytes(point, "little") & ((1 << 255) - 1)
+    x2, z2, x3, z3, echange = 1, 0, x1, 1, 0
+    for t in reversed(range(255)):
+        bit = (n >> t) & 1
+        if echange ^ bit:
+            x2, x3, z2, z3 = x3, x2, z3, z2
+        echange = bit
+        a, b, c, d = x2 + z2, x2 - z2, x3 + z3, x3 - z3
+        aa, bb = a * a % _P25519, b * b % _P25519
+        e = aa - bb
+        da, cb = d * a % _P25519, c * b % _P25519
+        x3, z3 = (da + cb) ** 2 % _P25519, x1 * (da - cb) ** 2 % _P25519
+        x2, z2 = aa * bb % _P25519, e * (aa + 121665 * e) % _P25519
+    if echange:
+        x2, z2 = x3, z3
+    return (x2 * pow(z2, _P25519 - 2, _P25519) % _P25519).to_bytes(32, "little")
+
+
+def code_et_cle(partage: bytes, cle_claude: bytes, cle_firefox: bytes,
+                alea_claude: bytes, alea_firefox: bytes) -> tuple[str, bytes]:
+    """Le code à 6 chiffres (à comparer à l'œil) et le secret commun, tirés
+    de l'échange. Même calcul côté extension (background.js)."""
+    if not any(partage):
+        raise ErreurPilote("Échange de clés invalide (point de faible ordre) : appairage refusé.")
+    trace = cle_claude + cle_firefox + alea_claude + alea_firefox
+    nombre = int.from_bytes(hashlib.sha256(b"goupil-code" + trace).digest()[:4], "big") % 1_000_000
+    secret = hmac.new(partage, b"goupil-cle" + trace, hashlib.sha256).digest()
+    return f"{nombre // 1000:03d} {nombre % 1000:03d}", secret
+
+
+# ---------------------------------------------------------------------------
+#  WebSocket (RFC 6455), juste ce qu'il faut pour l'extension : messages
+#  texte, fragments, ping, fermeture. L'extension masque ses trames (exigé
+#  par la norme), la porte jamais.
+# ---------------------------------------------------------------------------
+GUID_WEBSOCKET = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def origine_extension(origine: str) -> bool:
+    """Une page d'extension Firefox (« moz-extension://<uuid> »). Une page web
+    ne peut pas mentir sur son origine ; un programme local, si : ce n'est
+    qu'un premier filtre, l'appairage fait le reste."""
+    debut = "moz-extension://"
+    reste = origine[len(debut):] if origine.startswith(debut) else ""
+    return 0 < len(reste) <= 64 and all(c in "0123456789abcdef-" for c in reste)
+
+
+async def poignee_websocket(lecteur: asyncio.StreamReader, ecrivain: asyncio.StreamWriter,
+                            premiere_ligne: bytes) -> bool:
+    """Lit la demande d'ouverture et répond « 101 » si elle vient d'une
+    extension Firefox ; « 403 » sinon."""
+    entetes: dict = {}
+    for _ in range(64):
+        ligne = await asyncio.wait_for(lecteur.readline(), 5)
+        if ligne in (b"\r\n", b"\n", b""):
+            break
+        nom, _, valeur = ligne.decode("latin-1").partition(":")
+        entetes[nom.strip().lower()] = valeur.strip()
+    cle = entetes.get("sec-websocket-key", "")
+    valide = (premiere_ligne.split(b" ")[:2] == [b"GET", b"/"]
+              and "websocket" in entetes.get("upgrade", "").lower()
+              and origine_extension(entetes.get("origin", ""))
+              and 16 <= len(cle) <= 64)
+    if not valide:
+        ecrivain.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        return False
+    accepte = base64.b64encode(hashlib.sha1((cle + GUID_WEBSOCKET).encode()).digest()).decode()  # nosec B324 (imposé par la norme)
+    ecrivain.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accepte}\r\n\r\n").encode())
+    await ecrivain.drain()
+    return True
+
+
+def trame_websocket(code: int, donnees: bytes) -> bytes:
+    n = len(donnees)
+    if n < 126:
+        tete = struct.pack("!BB", 0x80 | code, n)
+    elif n < 65536:
+        tete = struct.pack("!BBH", 0x80 | code, 126, n)
+    else:
+        tete = struct.pack("!BBQ", 0x80 | code, 127, n)
+    return tete + donnees
+
+
+def demasquer(donnees: bytes, masque: bytes) -> bytes:
+    """XOR avec le masque de 4 octets, d'un seul coup (rapide même pour une
+    capture de plusieurs Mo)."""
+    n = len(donnees)
+    if not n:
+        return b""
+    motif = (masque * (n // 4 + 1))[:n]
+    return (int.from_bytes(donnees, "little") ^ int.from_bytes(motif, "little")).to_bytes(n, "little")
+
+
+async def lire_websocket(lecteur: asyncio.StreamReader, ecrivain: asyncio.StreamWriter) -> Optional[dict]:
+    """Le prochain message JSON de l'extension, ou None si la liaison est
+    finie (fermeture, trame invalide, message trop gros)."""
+    morceaux: list[bytes] = []
+    total = 0
+    while True:
+        b1, b2 = await lecteur.readexactly(2)
+        code, fin = b1 & 0x0F, b1 & 0x80
+        if not b2 & 0x80:
+            return None   # trame non masquée : interdit pour un client
+        n = b2 & 0x7F
+        if n == 126:
+            n = struct.unpack("!H", await lecteur.readexactly(2))[0]
+        elif n == 127:
+            n = struct.unpack("!Q", await lecteur.readexactly(8))[0]
+        if total + n > TAILLE_MAX_MESSAGE:
+            return None
+        masque = await lecteur.readexactly(4)
+        donnees = demasquer(await lecteur.readexactly(n), masque)
+        if code == 0x8:        # fermeture
+            return None
+        if code == 0x9:        # ping → pong
+            ecrivain.write(trame_websocket(0xA, donnees))
+            continue
+        if code == 0xA:        # pong
+            continue
+        if code not in (0x0, 0x1, 0x2):
+            return None
+        morceaux.append(donnees)
+        total += n
+        if fin:
+            try:
+                message = json.loads(b"".join(morceaux))
+            except ValueError:
+                morceaux, total = [], 0
+                continue
+            if isinstance(message, dict):
+                return message
+            morceaux, total = [], 0
+
+
+def ecrire_websocket(ecrivain: asyncio.StreamWriter, message: dict) -> None:
+    """Envoi d'un bloc (write est synchrone : deux envois ne s'entremêlent jamais)."""
+    if not ecrivain.is_closing():
+        ecrivain.write(trame_websocket(0x1, json.dumps(message, ensure_ascii=False).encode()))
 
 
 # ---------------------------------------------------------------------------
@@ -520,20 +741,30 @@ class Hote:
                 return  # Firefox fermé, ou extension arrêtée / en pause
             except ValueError:
                 continue
-            if not isinstance(message, dict):
-                continue
-            if message.get("type") == "accord":
-                if self.demande and not self.demande.done():
-                    self.demande.set_result(message.get("accepte") is True)
-            elif message.get("type") == "revoquer":
-                revoquer_autorisation()
-            elif isinstance(message.get("id"), int):
-                attente = self.attentes.pop(message["id"], None)
-                if attente and not attente.done():
-                    attente.set_result(message)
+            if isinstance(message, dict):
+                self.recevoir(message)
+
+    def recevoir(self, message: dict) -> None:
+        """Un message de l'extension : réponse à une action, accord, révocation."""
+        if message.get("type") == "accord":
+            if self.demande and not self.demande.done():
+                self.demande.set_result(message.get("accepte") is True)
+        elif message.get("type") == "revoquer":
+            revoquer_autorisation()
+        elif isinstance(message.get("id"), int):
+            attente = self.attentes.pop(message["id"], None)
+            if attente and not attente.done():
+                attente.set_result(message)
+
+    def pret(self) -> bool:
+        """L'extension est-elle là pour exécuter une action ? (Toujours, ici :
+        c'est Firefox qui a lancé l'hôte.)"""
+        return True
 
     async def appeler(self, methode: str, params: dict) -> dict:
         """Envoie une action à l'extension et attend sa réponse."""
+        if not self.pret():
+            return {"error": "Firefox s'est déconnecté : réessaie dans quelques secondes."}
         ident = next(self.compteur)
         message = {"id": ident, "method": methode, "params": params}
         # Firefox coupe la liaison si un message du pont dépasse 1 Mo : on
@@ -589,37 +820,47 @@ class Hote:
                                 "Accès refusé : la connexion n'a pas été autorisée dans Firefox."})
                 return
             await repondre({"ok": True, "version": VERSION})
-
-            # 2. Les demandes de Claude, traitées en parallèle
-            async def traiter(demande: dict) -> None:
-                methode = demande.get("method")
-                if methode not in NOMS_OUTILS:   # rien d'autre ne passe
-                    reponse = {"error": f"Outil inconnu : {methode}"}
-                else:
-                    params = demande.get("params")
-                    reponse = await self.appeler(methode, params if isinstance(params, dict) else {})
-                reponse["id"] = demande.get("id")
-                await repondre(reponse)
-
-            taches = set()
-            while True:
-                ligne = await lecteur.readline()
-                if not ligne:
-                    break
-                try:
-                    demande = json.loads(ligne)
-                except ValueError:
-                    continue
-                if isinstance(demande, dict):
-                    tache = asyncio.ensure_future(traiter(demande))
-                    taches.add(tache)
-                    tache.add_done_callback(taches.discard)
-            if taches:
-                await asyncio.gather(*taches, return_exceptions=True)
+            await self.servir_demandes(lecteur, repondre)
         except (asyncio.TimeoutError, ValueError, OSError, AttributeError):
             pass
         finally:
             ecrivain.close()
+
+    async def servir_demandes(self, lecteur: asyncio.StreamReader, repondre: Any,
+                              autre: Any = None) -> None:
+        """Les demandes d'un client Claude déjà reconnu, traitées en parallèle
+        (un message JSON par ligne). « autre » reçoit les messages qui ne
+        sont pas des actions (appairage, côté boucle locale)."""
+        async def traiter(demande: dict) -> None:
+            methode = demande.get("method")
+            if methode not in NOMS_OUTILS:   # rien d'autre ne passe
+                reponse = {"error": f"Outil inconnu : {methode}"}
+            else:
+                params = demande.get("params")
+                reponse = await self.appeler(methode, params if isinstance(params, dict) else {})
+            reponse["id"] = demande.get("id")
+            await repondre(reponse)
+
+        taches = set()
+        while True:
+            ligne = await lecteur.readline()
+            if not ligne:
+                break
+            try:
+                demande = json.loads(ligne)
+            except ValueError:
+                continue
+            if not isinstance(demande, dict):
+                continue
+            if "method" not in demande:
+                if autre is not None:
+                    await autre(demande)
+                continue
+            tache = asyncio.ensure_future(traiter(demande))
+            taches.add(tache)
+            tache.add_done_callback(taches.discard)
+        if taches:
+            await asyncio.gather(*taches, return_exceptions=True)
 
 
 def uid_du_pair(s: socket.socket) -> int:
@@ -684,6 +925,225 @@ async def role_hote() -> None:
 
 
 # =============================================================================
+#  La « porte » : la boucle locale (127.0.0.1), tenue par un « goupil.py mcp »
+#  quand Firefox ne peut pas lancer l'hôte lui-même (Flatpak, Snap…)
+#
+#  Deux sortes de visiteurs sur le même port, reconnus à leur première ligne :
+#    - l'extension (WebSocket : « GET / HTTP/1.1 ») ;
+#    - les « goupil.py mcp » (un message JSON par ligne), y compris celui
+#      qui tient la porte.
+#  Chacun prouve qu'il connaît le secret de l'appairage (défi-réponse), et
+#  la porte aussi : un programme qui aurait pris le port avant nous ne
+#  peut se faire passer ni pour Claude, ni pour Firefox.
+#  Sans appairage, une seule chose passe : l'appairage lui-même, que la
+#  porte relaie sans pouvoir s'en mêler (code calculé aux deux bouts).
+# =============================================================================
+CHAMPS_APPAIRAGE = {   # ce que la porte relaie, champ par champ (rien d'autre)
+    "appairage1": ("engagement",),        # Claude → Firefox
+    "appairage2": ("cle", "alea"),        # Firefox → Claude
+    "appairage3": ("cle", "alea"),        # Claude → Firefox
+    "appairage4": ("preuve",),            # Firefox → Claude (« Autoriser » cliqué)
+    "appairage-refus": (),                # Firefox → Claude
+    "appairage-fini": (),                 # Claude → Firefox (secret enregistré)
+}
+
+
+def filtrer_appairage(message: dict) -> dict:
+    type_ = message.get("type")
+    return {"type": type_, **{c: str(message.get(c, ""))[:200] for c in CHAMPS_APPAIRAGE.get(type_, ())}}
+
+
+class Porte(Hote):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lien: Optional[asyncio.StreamWriter] = None      # extension reconnue
+        self.attente: Optional[asyncio.StreamWriter] = None   # extension pas (encore) appairée
+        self.relais: Any = None                # client Claude qui mène l'appairage en cours
+        self.changement = asyncio.Event()      # une extension arrive ou s'en va
+
+    def pret(self) -> bool:
+        return self.lien is not None and not self.lien.is_closing()
+
+    def etat_firefox(self) -> str:
+        if self.pret():
+            return "pret"
+        if self.attente is not None and not self.attente.is_closing():
+            return "non-appaire"
+        return "absent"
+
+    def vers_extension(self, message: dict) -> None:
+        if self.lien is not None:
+            ecrire_websocket(self.lien, message)
+
+    def signaler(self) -> None:
+        self.changement.set()
+        self.changement = asyncio.Event()
+
+    async def attendre_firefox(self, delai: float) -> None:
+        limite = time.monotonic() + delai
+        while self.etat_firefox() == "absent" and time.monotonic() < limite:
+            try:
+                await asyncio.wait_for(self.changement.wait(), limite - time.monotonic())
+            except asyncio.TimeoutError:
+                return
+
+    async def accueillir(self, lecteur: asyncio.StreamReader, ecrivain: asyncio.StreamWriter) -> None:
+        try:
+            premiere = await asyncio.wait_for(lecteur.readline(), 10)
+            if premiere.startswith(b"GET "):
+                if await poignee_websocket(lecteur, ecrivain, premiere):
+                    await self.servir_extension(lecteur, ecrivain)
+            elif premiere.startswith(b"{"):
+                await self.servir_claude_boucle(lecteur, ecrivain, premiere)
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError, OSError):
+            pass
+        finally:
+            ecrivain.close()
+
+    async def servir_extension(self, lecteur: asyncio.StreamReader, ecrivain: asyncio.StreamWriter) -> None:
+        bonjour = await asyncio.wait_for(lire_websocket(lecteur, ecrivain), 10)
+        if not bonjour or bonjour.get("type") != "bonjour":
+            return
+        alea_firefox = str(bonjour.get("alea", ""))
+        cle = lire_cle_boucle()
+        reconnue = False
+        if cle and bonjour.get("appaire") is True and 32 <= len(alea_firefox) <= 128:
+            alea = secrets.token_hex(16)
+            ecrire_websocket(ecrivain, {"type": "defi", "alea": alea,
+                                        "preuve": preuve(cle, "porte>firefox", alea_firefox, alea)})
+            reponse = await asyncio.wait_for(lire_websocket(lecteur, ecrivain), 10)
+            reconnue = bool(reponse) and preuve_valide(cle, reponse.get("preuve"), "firefox>porte", alea_firefox, alea)
+        if reconnue:
+            ancien, self.lien = self.lien, ecrivain
+            ecrire_websocket(ecrivain, {"type": "bonjour", "version": VERSION, "occupe": False})
+        else:
+            ancien, self.attente = self.attente, ecrivain
+            ecrire_websocket(ecrivain, {"type": "non-appaire", "version": VERSION})
+        if ancien is not None and ancien is not ecrivain:
+            ancien.close()
+        self.signaler()
+        try:
+            while True:
+                message = await lire_websocket(lecteur, ecrivain)
+                if message is None:
+                    return
+                if reconnue and message.get("type") == "revoquer":
+                    effacer_cle_boucle()   # tous les Claude devront refaire l'appairage
+                    return
+                if reconnue and message.get("type") != "accord":
+                    self.recevoir(message)
+                elif not reconnue and message.get("type") in CHAMPS_APPAIRAGE and self.relais is not None:
+                    await self.relais(filtrer_appairage(message))
+        finally:
+            if self.lien is ecrivain:
+                self.lien = None
+                # Les actions en cours n'auront jamais de réponse : on le dit tout de suite
+                for attente in list(self.attentes.values()):
+                    if not attente.done():
+                        attente.set_result({"error": "Firefox s'est déconnecté pendant l'action."})
+            if self.attente is ecrivain:
+                self.attente = None
+                if self.relais is not None:
+                    await self.relais({"type": "appairage-refus"})
+            self.signaler()
+
+    async def servir_claude_boucle(self, lecteur: asyncio.StreamReader, ecrivain: asyncio.StreamWriter,
+                                   premiere: bytes) -> None:
+        verrou = asyncio.Lock()
+
+        async def repondre(message: dict) -> None:
+            async with verrou:
+                ecrivain.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+                await ecrivain.drain()
+
+        bonjour = json.loads(premiere)
+        if not isinstance(bonjour, dict) or bonjour.get("type") != "bonjour":
+            return
+        alea_claude = str(bonjour.get("alea", ""))
+        if not 32 <= len(alea_claude) <= 128:
+            return
+        # 1. La porte prouve qu'elle a le secret ; Claude prouve qu'il l'a aussi
+        cle = lire_cle_boucle()
+        if cle:
+            alea = secrets.token_hex(16)
+            await repondre({"type": "defi", "goupil": VERSION, "alea": alea,
+                            "preuve": preuve(cle, "porte>claude", alea_claude, alea)})
+            reponse = json.loads(await asyncio.wait_for(lecteur.readline(), 10))
+            if not isinstance(reponse, dict) or not preuve_valide(
+                    cle, reponse.get("preuve"), "claude>porte", alea_claude, alea):
+                await repondre({"ok": False, "erreur": "Ce Claude n'a pas le secret de l'appairage : refus."})
+                return
+        else:
+            # Pas encore d'appairage : rien à prouver, et seul l'appairage est permis
+            await repondre({"type": "defi", "goupil": VERSION, "alea": None, "preuve": None})
+
+        # 2. Firefox est-il là ? (on lui laisse le temps de frapper à la porte)
+        attendre = bonjour.get("attendre")
+        if isinstance(attendre, (int, float)) and attendre > 0:
+            await self.attendre_firefox(min(float(attendre), DELAI_ATTENTE_FIREFOX))
+        await repondre({"ok": True, "version": VERSION, "firefox": self.etat_firefox(), "reconnu": bool(cle)})
+
+        # 3. L'appairage, relayé tel quel entre ce Claude et l'extension
+        async def appairage(message: dict) -> None:
+            type_ = message.get("type")
+            if type_ == "appairage1":
+                if self.relais is not None:
+                    raison = "Un autre appairage est déjà en cours : réessaie dans 2 minutes."
+                elif self.attente is None or self.attente.is_closing():
+                    raison = ("Firefox est déjà appairé (relance Claude)." if self.pret()
+                              else "Firefox n'est pas joignable.")
+                else:
+                    self.relais = repondre
+                    ecrire_websocket(self.attente, filtrer_appairage(message))
+                    return
+                await repondre({"type": "appairage-impossible", "raison": raison})
+            elif type_ in ("appairage3", "appairage-fini") and self.relais is repondre:
+                if self.attente is not None:
+                    ecrire_websocket(self.attente, filtrer_appairage(message))
+                if type_ == "appairage-fini":
+                    self.relais = None
+
+        try:
+            if cle:
+                await self.servir_demandes(lecteur, repondre, appairage)
+            else:
+                while True:
+                    ligne = await lecteur.readline()
+                    if not ligne:
+                        break
+                    message = json.loads(ligne)
+                    if isinstance(message, dict) and "method" not in message:
+                        await appairage(message)
+                    elif isinstance(message, dict):
+                        await repondre({"id": message.get("id"), "error": "Pas encore appairé."})
+        finally:
+            if self.relais is repondre:
+                self.relais = None
+
+
+def ouvrir_porte(port: int) -> bool:
+    """Tient la porte sur ce port, dans un fil à part du « goupil.py mcp »
+    courant. False si le port est déjà pris (par un autre Claude, en général)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # redémarrage rapide ; pas de partage du port
+    try:
+        s.bind(("127.0.0.1", port))   # la boucle locale, jamais 0.0.0.0
+        s.listen(16)
+    except OSError:
+        s.close()
+        return False
+
+    async def principal() -> None:
+        porte = Porte()
+        serveur = await asyncio.start_server(porte.accueillir, sock=s, limit=TAILLE_MAX_VERS_FIREFOX * 2)
+        async with serveur:
+            await serveur.serve_forever()
+
+    threading.Thread(target=lambda: asyncio.run(principal()), daemon=True, name="goupil-porte").start()
+    return True
+
+
+# =============================================================================
 #  Rôle « mcp » : lancé par Claude Code (MCP sur l'entrée/sortie standard,
 #  un message JSON-RPC par ligne)
 # =============================================================================
@@ -739,7 +1199,25 @@ def joindre_hote(delai: float) -> tuple[socket.socket, Any, dict]:
 
 
 def demander_a_firefox(methode: str, params: dict) -> Any:
-    s, fichier, _ = joindre_hote(DELAI_ACTION + DELAI_AUTORISATION + 5)
+    """Trajet direct (hôte lancé par Firefox) d'abord, boucle locale sinon."""
+    try:
+        s, fichier, _ = joindre_hote(DELAI_ACTION + DELAI_AUTORISATION + 5)
+    except FirefoxAbsent:
+        s, fichier, accueil = joindre_porte(DELAI_ATTENTE_FIREFOX)
+        if accueil.get("firefox") == "non-appaire":
+            code = lancer_appairage(s, fichier)
+            raise ErreurPilote(
+                "🔐 Premier branchement de Goupil par la boucle locale. Firefox affiche une "
+                f"fenêtre « Goupil » avec un code. Montre ce code à l'utilisateur : {code}. "
+                "S'il voit exactement le même dans Firefox, il clique « Autoriser » ; s'il est "
+                "différent, il refuse (un autre programme s'interpose). Puis relance l'action.")
+        if accueil.get("firefox") != "pret" or not accueil.get("reconnu"):
+            s.close()
+            raise FirefoxAbsent(
+                "Firefox n'est pas joignable : est-il ouvert ? L'extension Goupil est-elle installée "
+                "et pas en pause (badge II) ? (Ni par le trajet direct, ni par la boucle locale "
+                f"127.0.0.1:{PORTS_BOUCLE[0]}.) Diagnostic : {commande_diagnostic()}")
+    s.settimeout(DELAI_ACTION + 5)
     try:
         fichier.write(json.dumps({"id": 1, "method": methode, "params": params}).encode() + b"\n")
         fichier.flush()
@@ -754,6 +1232,139 @@ def demander_a_firefox(methode: str, params: dict) -> Any:
     if "error" in reponse:
         raise ErreurPilote(str(reponse["error"]))
     return reponse.get("result")
+
+
+# ---------------------------------------------------------------------------
+#  Boucle locale, côté Claude : trouver la porte (ou l'ouvrir), se présenter,
+#  et mener l'appairage la première fois
+# ---------------------------------------------------------------------------
+def envoyer_ligne(fichier: Any, message: dict) -> None:
+    fichier.write(json.dumps(message).encode() + b"\n")
+    fichier.flush()
+
+
+def lire_ligne(fichier: Any) -> dict:
+    try:
+        message = json.loads(fichier.readline() or b"{}")
+    except ValueError:
+        return {}
+    return message if isinstance(message, dict) else {}
+
+
+def se_presenter(s: socket.socket, attendre: float) -> Optional[tuple[socket.socket, Any, dict]]:
+    """Défi-réponse avec la porte. None si ce n'est pas une porte Goupil, ou
+    si elle n'a pas NOTRE secret (programme qui squatte le port)."""
+    cle = lire_cle_boucle()
+    fichier = s.makefile("rwb")
+    alea = secrets.token_hex(16)
+    try:
+        s.settimeout(3)
+        envoyer_ligne(fichier, {"type": "bonjour", "alea": alea, "attendre": attendre})
+        defi = lire_ligne(fichier)
+        if defi.get("type") != "defi" or "goupil" not in defi:
+            raise ValueError("pas une porte Goupil")
+        if defi.get("preuve") is not None:
+            alea_porte = str(defi.get("alea"))
+            if not cle or not preuve_valide(cle, defi["preuve"], "porte>claude", alea, alea_porte):
+                raise ValueError("pas notre secret")
+            envoyer_ligne(fichier, {"preuve": preuve(cle, "claude>porte", alea, alea_porte)})
+        s.settimeout(attendre + 5)
+        accueil = lire_ligne(fichier)
+        if not accueil.get("ok"):
+            raise ValueError("refus")
+        return s, fichier, accueil
+    except (OSError, ValueError):
+        s.close()
+        return None
+
+
+def joindre_porte(attendre: float) -> tuple[socket.socket, Any, dict]:
+    """La première porte Goupil qui répond, dans l'ordre des ports ; s'il n'y
+    en a aucune, on l'ouvre nous-mêmes sur le premier port libre."""
+    for essai in range(2):
+        libres = []
+        for port in PORTS_BOUCLE:
+            try:
+                s = socket.create_connection(("127.0.0.1", port), timeout=3)
+            except ConnectionRefusedError:
+                libres.append(port)
+                continue
+            except OSError:
+                continue
+            trouve = se_presenter(s, attendre)
+            if trouve is not None:
+                return trouve
+        if essai == 0 and not any(ouvrir_porte(p) for p in libres):
+            break
+    raise FirefoxAbsent(
+        "Firefox n'est pas joignable, et la boucle locale non plus (ports "
+        f"{PORTS_BOUCLE[0]}–{PORTS_BOUCLE[-1]} pris par d'autres programmes ?). "
+        f"Diagnostic : {commande_diagnostic()}")
+
+
+_appairage_verrou = threading.Lock()
+_appairage_code: list = [None]   # code de l'appairage en cours dans ce processus
+
+
+def lancer_appairage(s: socket.socket, fichier: Any) -> str:
+    """Étapes 1 à 3 de l'appairage, puis attend « Autoriser » dans un fil à
+    part (Claude doit d'abord montrer le code). Renvoie le code.
+
+    1. Claude → Firefox : engagement = SHA-256(clé publique + aléa), sans les
+       dévoiler : Claude ne peut plus changer de clé après avoir vu celle de
+       Firefox (sinon un intermédiaire pourrait chercher un code identique) ;
+    2. Firefox → Claude : sa clé publique et son aléa ;
+    3. Claude → Firefox : sa clé et son aléa (Firefox vérifie l'engagement) ;
+    4. Firefox → Claude, après « Autoriser » : preuve qu'il a le même secret.
+    """
+    with _appairage_verrou:
+        if _appairage_code[0]:
+            s.close()
+            return _appairage_code[0]
+        try:
+            s.settimeout(15)
+            prive = secrets.token_bytes(32)
+            publique = x25519(prive, BASE_X25519)
+            alea = secrets.token_bytes(16)
+            envoyer_ligne(fichier, {"type": "appairage1",
+                                    "engagement": hashlib.sha256(publique + alea).hexdigest()})
+            reponse = lire_ligne(fichier)
+            if reponse.get("type") == "appairage-impossible":
+                raise ErreurPilote(f"Appairage impossible : {reponse.get('raison')}")
+            if reponse.get("type") != "appairage2":
+                raise ErreurPilote("Firefox n'a pas répondu à la demande d'appairage.")
+            cle_firefox = bytes.fromhex(str(reponse.get("cle")))
+            alea_firefox = bytes.fromhex(str(reponse.get("alea")))
+            if len(cle_firefox) != 32 or len(alea_firefox) != 16:
+                raise ErreurPilote("Réponse d'appairage invalide.")
+            code, secret = code_et_cle(x25519(prive, cle_firefox), publique, cle_firefox, alea, alea_firefox)
+            envoyer_ligne(fichier, {"type": "appairage3", "cle": publique.hex(), "alea": alea.hex()})
+        except (OSError, ValueError) as e:
+            s.close()
+            raise ErreurPilote(f"Appairage interrompu : {e}")
+        except ErreurPilote:
+            s.close()
+            raise
+        _appairage_code[0] = code
+
+    trace = (publique + cle_firefox + alea + alea_firefox).hex()
+
+    def attendre_accord_firefox() -> None:
+        try:
+            s.settimeout(DELAI_AUTORISATION + 10)
+            reponse = lire_ligne(fichier)
+            if reponse.get("type") == "appairage4" and preuve_valide(secret, reponse.get("preuve"), "confirme", trace):
+                ecrire_cle_boucle(secret)
+                envoyer_ligne(fichier, {"type": "appairage-fini"})
+        except OSError:
+            pass
+        finally:
+            s.close()
+            with _appairage_verrou:
+                _appairage_code[0] = None
+
+    threading.Thread(target=attendre_accord_firefox, daemon=True, name="goupil-appairage").start()
+    return code
 
 
 def en_contenu(resultat: Any) -> list[dict]:
@@ -987,6 +1598,13 @@ def installer(sans_claude: bool) -> int:
     accueil = attendre_accord()
     if accueil is None:
         return 1
+    if accueil.get("boucle"):
+        dire("ℹ️  Firefox n'a pas lancé le pont lui-même : c'est normal pour un Firefox en Flatpak ou")
+        dire("   en Snap (ou si Firefox est fermé). Goupil passera par la boucle locale (127.0.0.1).")
+        dire("🦊 Terminé. Relance Claude Code (ou tape /mcp), Firefox ouvert, puis demande une action")
+        dire("   Firefox : la première fois, un code s'affiche ici et dans Firefox, à comparer avant")
+        dire("   de cliquer « Autoriser ».")
+        return 0
     dire("✅ Autorisé dans Firefox.")
     if accueil.get("version") != VERSION:
         dire(f"⚠️  Firefox fait encore tourner l'ancien pont ({accueil.get('version')}) :")
@@ -997,13 +1615,13 @@ def installer(sans_claude: bool) -> int:
 
 def attendre_accord() -> Optional[dict]:
     """Attend que Firefox lance le pont, puis se présente (ce qui ouvre la
-    fenêtre « Autoriser » si besoin). Renvoie l'accueil du pont, ou None."""
+    fenêtre « Autoriser » si besoin). Renvoie l'accueil du pont, {"boucle":
+    True} si Firefox ne l'a pas lancé (la boucle locale prendra le relais),
+    ou None en cas de refus."""
     limite = time.monotonic() + DELAI_ATTENTE_HOTE
     while not prise_occupee(chemin_prise()):
         if time.monotonic() > limite:
-            dire("❌ Firefox ne s'est pas manifesté. Ouvre Firefox (ou redémarre-le), puis relance")
-            dire(f"   python3 {dossier_installation() / 'goupil.py'} installer")
-            return None
+            return {"boucle": True}
         time.sleep(1)
     try:
         s, _, accueil = joindre_hote(DELAI_AUTORISATION + 10)
@@ -1046,12 +1664,34 @@ def etat() -> int:
                False: "⚠️  Le serveur « firefox » de Claude Code n'est pas Goupil"}[entree] + f" (« {NOM_MCP} »)")
     else:
         print("ℹ️  Claude Code introuvable (commande « claude »)")
-    print(("✅" if lire_autorisation() else "❌") + " Autorisé dans Firefox")
+    print(("✅" if lire_autorisation() else "❌") + " Autorisé dans Firefox (trajet direct)")
     hote = etat_hote()
-    print({"ok": "✅ Firefox ouvert, extension connectée et autorisée",
-           "absent": "❌ Firefox fermé, extension en pause, ou pont pas encore déclaré (redémarrer Firefox)",
-           "refuse": "❌ Firefox joignable mais connexion pas autorisée (relancer « installer »)"}[hote])
-    return 0 if hote == "ok" else 1
+    print({"ok": "✅ Trajet direct : Firefox ouvert, extension connectée et autorisée",
+           "absent": "❌ Trajet direct : Firefox fermé, en Flatpak ou Snap, extension en pause, ou pont pas "
+                     "encore déclaré (redémarrer Firefox)",
+           "refuse": "❌ Trajet direct : Firefox joignable mais connexion pas autorisée (relancer « installer »)"}[hote])
+    print(("✅" if lire_cle_boucle() else "❌") + f" Appairé par la boucle locale ({fichier_cle_boucle()})")
+    boucle = etat_boucle()
+    print({"pret": "✅ Boucle locale : Firefox branché et reconnu",
+           "non-appaire": "⚠️  Boucle locale : Firefox branché mais pas appairé (demande une action Firefox à Claude)",
+           "absent": "❌ Boucle locale : porte ouverte par Claude, mais Firefox ne s'y est pas branché",
+           "ferme": "ℹ️  Boucle locale : aucune porte ouverte (normal si aucun Claude n'utilise Goupil en ce moment)"
+           }[boucle])
+    return 0 if hote == "ok" or boucle == "pret" else 1
+
+
+def etat_boucle() -> str:
+    """État de la boucle locale, sans jamais ouvrir de porte ni d'appairage."""
+    for port in PORTS_BOUCLE:
+        try:
+            s = socket.create_connection(("127.0.0.1", port), timeout=3)
+        except OSError:
+            continue
+        trouve = se_presenter(s, 0)
+        if trouve is not None:
+            trouve[0].close()
+            return trouve[2].get("firefox", "absent")
+    return "ferme"
 
 
 def retirer_dossier_vide(dossier: Path) -> None:
