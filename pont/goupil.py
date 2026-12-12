@@ -74,7 +74,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 NOM_HOTE = "goupil"                       # nom de l'hôte natif pour Firefox
 ID_EXTENSION = "goupil@skollforge.github.io"
@@ -242,6 +242,16 @@ def dossiers_hotes_a_declarer() -> list[Path]:
 
 def variantes_sans_trajet_direct() -> list[str]:
     return [v["nom"] for v, avec_goupil in variantes_trouvees() if avec_goupil and v.get("confine")]
+
+
+def seulement_enfermes(snap_refuse: bool = False) -> bool:
+    """Goupil n'est-il installé QUE dans des Firefox qui ne lanceront pas le
+    pont eux-mêmes ? (Flatpak sans proxy et, si « snap_refuse », un Snap à
+    qui le système a refusé le lancement.) Le trajet direct est alors sans
+    objet : tout passe par la boucle locale."""
+    avec_goupil = [v for v, avec in variantes_trouvees() if avec]
+    return bool(avec_goupil) and all(
+        v.get("confine") or (snap_refuse and v["nom"] == "Firefox Snap") for v in avec_goupil)
 
 
 def tous_dossiers_hotes() -> list[Path]:
@@ -1377,7 +1387,8 @@ def demander_a_firefox(methode: str, params: dict) -> Any:
             raise ErreurPilote(
                 "🔐 Premier branchement de Goupil par la boucle locale (Firefox en Flatpak ou en "
                 "Snap). Firefox ouvre une fenêtre « Goupil » qui demande un code. Donne à "
-                f"l'utilisateur ce code, à taper dans cette fenêtre : {code}. Dis-lui de "
+                f"l'utilisateur ce code, à taper dans cette fenêtre : {code}. Firefox lui demandera "
+                "aussi d'accepter la lecture des pages (sans elle, Goupil ne peut rien faire). Dis-lui de "
                 "vérifier que c'est bien une fenêtre de FIREFOX (bandeau orange « Firefox · "
                 "Goupil », adresse moz-extension://…/appairer.html en haut) : une fenêtre "
                 "qui ne vient pas de Firefox est un piège, il doit la fermer sans rien taper. "
@@ -2272,14 +2283,14 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
             dire("   la question reviendra tout de suite (sinon, Firefox peut attendre quelques minutes).")
     # Goupil seulement dans des Firefox enfermés (Flatpak) : ils ne lanceront
     # pas le pont, inutile d'attendre ni d'annoncer une fenêtre « Autoriser »
-    avec_goupil = [v for v, avec in variantes_trouvees() if avec]
-    enfermes = bool(avec_goupil) and all(v.get("confine") for v in avec_goupil)
+    enfermes = seulement_enfermes()
     if not enfermes:
         if firefox_snap():
             dire("⏳ Firefox Snap : une fenêtre du SYSTÈME (pas de Firefox) va demander si Firefox peut")
             dire("   lancer « goupil ». Clique « Autoriser » à la souris (la touche Entrée refuse).")
         dire(("⏳ Puis une" if firefox_snap() else "⏳ Une") + " fenêtre Goupil s'ouvre dans Firefox : clique « Autoriser »")
-        dire("   (Firefox doit être ouvert ; si rien ne se passe, redémarre Firefox).")
+        dire("   puis accepte la lecture des pages quand Firefox la demande (Firefox doit être")
+        dire("   ouvert ; si rien ne se passe, redémarre Firefox).")
     accueil = attendre_accord(0 if enfermes else DELAI_ATTENTE_HOTE)
     if accueil is None:
         return 1
@@ -2292,7 +2303,8 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
             dire("   passera par la boucle locale (127.0.0.1, joignable de ce seul ordinateur).")
         dire(f"🦊 Terminé. {relance}, Firefox ouvert, puis demande une action")
         dire("   Firefox : la première fois, Claude te donne un code à taper dans une fenêtre de")
-        dire("   Firefox, qui t'en donne un autre à lui transmettre.")
+        dire("   Firefox (qui demande aussi la lecture des pages), puis Firefox t'en donne un autre")
+        dire("   à lui transmettre.")
         return 0
     dire("✅ Autorisé dans Firefox.")
     if accueil.get("version") != VERSION:
@@ -2409,7 +2421,8 @@ def etat() -> int:
         else:
             print(("✅" if declare else "❌") + f" {v['nom']} : Goupil installé, pont "
                   + ("déclaré" if declare else "PAS déclaré (relance l'installation)"))
-    for appli in (refus_portail() if firefox_snap() else []):
+    refus = refus_portail() if firefox_snap() else []
+    for appli in refus:
         print(f"ℹ️  Le système a refusé à {appli} de lancer le pont (boucle locale à la place). "
               "Pour revenir sur ce choix : « installer --effacer-refus », puis « Autoriser »")
     claude = trouver_claude()
@@ -2426,12 +2439,18 @@ def etat() -> int:
     for nom, chemin in configs_mcp():
         entree = (lire_json(chemin) or {}).get("mcpServers", {}).get(NOM_MCP)
         print(("✅ Enregistré dans " if entree and est_goupil(entree) else "❌ Pas enregistré dans ") + nom)
-    print(("✅" if lire_autorisation() else "❌") + " Autorisé dans Firefox (trajet direct)")
     hote = etat_hote()
-    print({"ok": "✅ Trajet direct : Firefox ouvert, extension connectée et autorisée",
-           "absent": "❌ Trajet direct : Firefox fermé, en Flatpak ou Snap, extension en pause, ou pont pas "
-                     "encore déclaré (redémarrer Firefox)",
-           "refuse": "❌ Trajet direct : Firefox joignable mais connexion pas autorisée (relancer « installer »)"}[hote])
+    if hote != "ok" and seulement_enfermes(snap_refuse=bool(refus)):
+        # Firefox en Flatpak (ou Snap refusé) : il ne lancera jamais le pont,
+        # deux ❌ feraient croire à une panne alors que la boucle locale suffit
+        print("ℹ️  Trajet direct : sans objet (boucle locale)")
+    else:
+        print(("✅" if lire_autorisation() else "❌") + " Autorisé dans Firefox (trajet direct)")
+        print({"ok": "✅ Trajet direct : Firefox ouvert, extension connectée et autorisée",
+               "absent": "❌ Trajet direct : Firefox fermé, en Flatpak ou Snap, extension en pause, ou pont pas "
+                         "encore déclaré (redémarrer Firefox)",
+               "refuse": "❌ Trajet direct : Firefox joignable mais connexion pas autorisée (relancer « installer »)"
+               }[hote])
     if lire_cle_boucle():
         print(f"✅ Appairé par la boucle locale ({court(fichier_cle_boucle())})")
     elif hote == "ok":

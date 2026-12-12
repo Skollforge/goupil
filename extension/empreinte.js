@@ -2,7 +2,7 @@
 // Le pont (goupil.py) que cette version de l'extension accepte, et où le trouver.
 "use strict";
 const GOUPIL_PY = {
-  version: "0.5.0",
-  sha256: "ecdc2a488a17ce965ac06f8dc7ef47f7a957b2a133f729c0b04f692e70234ad1",
-  url: "https://raw.githubusercontent.com/Skollforge/goupil/v0.5.0/pont/goupil.py",
+  version: "0.5.1",
+  sha256: "2adf4db760e23dd5a7fc71a47254b0e8588bc1a7c8f2628a7b3cbd4d2d94a832",
+  url: "https://raw.githubusercontent.com/Skollforge/goupil/v0.5.1/pont/goupil.py",
 };

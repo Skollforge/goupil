@@ -14,7 +14,8 @@
 //  - ne laisse Claude agir que sur les onglets du groupe « Claude », hors
 //    des sites interdits par l'utilisateur ;
 //  - demande l'accord de l'utilisateur (fenêtre « Autoriser / Refuser »)
-//    avant qu'un client Claude puisse s'en servir la première fois.
+//    avant qu'un client Claude puisse s'en servir la première fois, et la
+//    lecture des pages (collecte facultative de Firefox) : rien sans elle.
 //
 //  Aucun code reçu de l'extérieur n'est jamais exécuté : chaque action est
 //  écrite ici ou dans content.js (règle de Mozilla, et sécurité).
@@ -544,6 +545,14 @@ async function traiter(port, requete) {
   try {
     const action = ACTIONS[method];
     if (!action) throw new Error(`Méthode inconnue : ${method}`);
+    // Tous les outils renvoient une adresse, un titre ou le contenu d'une
+    // page : rien sans la lecture des pages accordée (vérifiée à chaque
+    // action, pour qu'un retrait dans about:addons compte tout de suite)
+    if (!(await collecteAccordee())) {
+      ouvrirFenetreCollecte();
+      throw new Error("La lecture des pages n'est pas accordée dans Firefox. Une fenêtre « Goupil » vient "
+        + "de s'ouvrir : demande à l'utilisateur d'y cliquer « Accorder », puis réessaie.");
+    }
     reponse = { id, result: await action(params) };
   } catch (e) {
     reponse = { id, error: (e && e.message) || String(e) };
@@ -586,8 +595,35 @@ let demanderAccord = async () => {
   return promesse;
 };
 
+// ---------------------------------------------------------------------------
+//  Lecture des pages (collecte facultative, voir donnees.js). La demande se
+//  fait sur un clic, dans les fenêtres « Autoriser » et « Appairage » ; la
+//  fenêtre « Lecture des pages » rattrape les autres cas (mise à jour depuis
+//  la 0.5.0, accord retiré). (« let » : les tests remplacent ces fonctions.)
+// ---------------------------------------------------------------------------
+let collecteAccordee = collecteAccordeeParFirefox;
+let fenetreCollecte = null;    // id de la fenêtre ouverte, -1 pendant son ouverture
+
+let ouvrirFenetreCollecte = async () => {
+  if (fenetreCollecte !== null) {
+    // Déjà là : on la ramène devant, une seule à la fois
+    if (fenetreCollecte !== -1) browser.windows.update(fenetreCollecte, { focused: true }).catch(() => {});
+    return;
+  }
+  fenetreCollecte = -1;
+  try {
+    const fenetre = await browser.windows.create({
+      url: browser.runtime.getURL("collecte.html"), type: "popup", width: 500, height: 400, focused: true,
+    });
+    fenetreCollecte = fenetre.id;
+  } catch {
+    fenetreCollecte = null;
+  }
+};
+
 // Fenêtre fermée sans répondre : c'est un refus
 browser.windows.onRemoved.addListener((id) => {
+  if (id === fenetreCollecte) fenetreCollecte = null;
   if (accordEnCours && accordEnCours.fenetreId === id) accordEnCours.conclure(false);
   if (appairage && appairage.fenetreId === id) finirAppairage(appairage, { type: "appairage-refus" });
 });
@@ -644,8 +680,8 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
   if (!page.startsWith(browser.runtime.getURL(""))) return undefined;
 
   if (message.type === "etat") {
-    return Promise.resolve({ connecte, enPause, occupe, aAppairer, appaire, versionPont, version: VERSION,
-      versionPontAttendue: VERSION_PONT, boucle: hote instanceof LienBoucle });
+    return collecteAccordee().then((collecte) => ({ collecte, connecte, enPause, occupe, aAppairer, appaire,
+      versionPont, version: VERSION, versionPontAttendue: VERSION_PONT, boucle: hote instanceof LienBoucle }));
   }
   if (message.type === "reponseAccord" && page.split("?")[0] === browser.runtime.getURL("autoriser.html")) {
     if (accordEnCours) accordEnCours.conclure(message.accepte === true);

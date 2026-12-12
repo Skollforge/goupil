@@ -9,7 +9,8 @@
 #
 #  Étapes : Firefox + extension de test → installation refusée (l'extension
 #  de test clique « Refuser » la 1re fois) → installation acceptée → tests
-#  du protocole, de la prise privée et de tous les outils.
+#  du protocole, de la prise privée et de tous les outils (la 1re action
+#  trouve la lecture des pages pas accordée, et doit être refusée).
 # =============================================================================
 set -euo pipefail                         # arrêt à la première erreur
 
@@ -44,6 +45,12 @@ cat >>"$TMP/extension/background.js" <<'FIN'
 // --- ajouté par tests/lancer.sh ---
 const reponsesTest = [false];
 demanderAccord = async () => (reponsesTest.length ? reponsesTest.shift() : true);
+// Lecture des pages : pas accordée tant que la fenêtre « Lecture des pages »
+// n'a pas été ouverte (par la 1re action, refusée) ; l'« utilisateur » y
+// clique alors « Accorder »
+let collecteTest = false;
+collecteAccordee = async () => collecteTest;
+ouvrirFenetreCollecte = async () => { collecteTest = true; };
 browser.storage.local.set({ sitesInterdits: ["localhost"] }).then(appliquerReglages);
 FIN
 
@@ -105,6 +112,7 @@ export GOUPIL_JOURNAL_CODES="$TMP/codes.log"
 cat >>"$TMP/extension2/background.js" <<'FIN'
 
 // --- ajouté par tests/lancer.sh ---
+collecteAccordee = async () => true;   // lecture des pages accordée (testée avec l'autre Firefox)
 ouvrirFenetreAppairage = async (a) => {
   for (let i = 0; i < 60 && appairage === a; i++) {
     const r = await fetch("http://127.0.0.1:47701/code-claude.txt", { cache: "no-store" }).catch(() => null);

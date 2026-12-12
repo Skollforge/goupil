@@ -133,6 +133,9 @@ def outils():
              len(noms) == 13 and "goupil_appairer" in noms and "javascript_tool" not in noms, str(noms))
 
     err, t, _ = appel("tabs_context", createIfEmpty=True)
+    verifier("lecture des pages pas accordée : action refusée, fenêtre annoncée",
+             err and "pas accordée" in t and "Accorder" in t, t)
+    err, t, _ = appel("tabs_context", createIfEmpty=True)
     verifier("tabs_context", not err and "tabId" in t, t)
     tab = int(re.search(r"tabId (\d+)", t).group(1))
 

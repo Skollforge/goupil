@@ -23,6 +23,7 @@ const TEXTES = {
     portee: "Claude n'agira que dans le groupe d'onglets « Claude », jamais sur tes sites interdits, et n'écrira jamais dans un champ de mot de passe. Tu pourras retirer cet accès à tout moment dans les options de Goupil.",
     prudence: "Si tu n'as rien demandé à Claude, ou si Claude n'affiche aucun code : Refuser (un autre programme essaie de se faire passer pour lui).",
     decompte: (s) => `Sans réponse, refus automatique dans ${s} s.`,
+    collecteRefusee: "Sans la lecture des pages, Claude ne pourrait rien faire : valide de nouveau et accepte-la dans la question de Firefox, ou Refuser.",
   },
   en: {
     bandeau: "🦊 Firefox · Goupil extension",
@@ -38,11 +39,13 @@ const TEXTES = {
     portee: "Claude will only act in the “Claude” tab group, never on your blocked sites, and will never type into a password field. You can remove this access at any time in Goupil's options.",
     prudence: "If you did not ask Claude for anything, or if Claude shows no code: Refuse (another program is trying to pose as Claude).",
     decompte: (s) => `No answer: refused automatically in ${s} s.`,
+    collecteRefusee: "Without page reading, Claude could not do anything: confirm again and accept it in Firefox's question, or Refuse.",
   },
 };
 const T = (navigator.language || "").toLowerCase().startsWith("fr") ? TEXTES.fr : TEXTES.en;
 document.documentElement.lang = T === TEXTES.fr ? "fr" : "en";
 for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t];
+document.getElementById("pourquoi").textContent = TEXTE_COLLECTE;
 document.title = `${T.bandeau} — ${T.titre}`;
 
 // La fenêtre s'ajuste à son contenu : selon le bureau (GNOME…), la barre de
@@ -81,6 +84,14 @@ document.getElementById("etape1").addEventListener("submit", async (evenement) =
     erreur.hidden = false;
     ajusterHauteur();
     saisie.focus();
+    return;
+  }
+  // La lecture des pages, demandée à Firefox avant tout « await » (il faut
+  // être encore dans le clic). Refusée : on ne consomme pas d'essai, on le dit.
+  if (!(await demanderCollecte())) {
+    erreur.textContent = T.collecteRefusee;
+    erreur.hidden = false;
+    ajusterHauteur();
     return;
   }
   const r = await browser.runtime.sendMessage({ type: "codeClaude", code: saisie.value });

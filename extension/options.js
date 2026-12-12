@@ -52,7 +52,7 @@ const TEXTES = {
     connexionAide: "Une seule fois, en trois gestes :",
     etape1: "Clique « Copier le prompt » ci-dessous.",
     etape2: "Colle-le dans Claude Code (ou l'onglet Code de Claude Desktop) et laisse-le faire.",
-    etape3: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre (Firefox Snap : d'abord dans la fenêtre du système), puis relance Claude.",
+    etape3: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre (Firefox Snap : d'abord dans la fenêtre du système), accepte la lecture des pages quand Firefox la demande, puis relance Claude.",
     transparence: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans ~/.local/share/goupil/. Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Ailleurs, seules de petites déclarations sont écrites : pour chaque Firefox où Goupil est installé, et pour chaque client Claude (Claude Code, Claude Desktop). Pas de mot de passe administrateur. Aucun port ouvert sur le réseau : quand Firefox ne peut pas lancer le pont (Flatpak, Snap) ou n'est pas encore ouvert, Claude ouvre un port sur la boucle locale (127.0.0.1, joignable depuis cet ordinateur uniquement) tant qu'il tourne, et le secret de l'appairage est gardé dans ~/.config/goupil/.",
     copier: "Copier le prompt", copie: "Copié ✔ — colle-le dans Claude.",
     voirPrompt: "Voir le prompt avant de le copier",
@@ -60,6 +60,11 @@ const TEXTES = {
     autreSysteme: "Windows et macOS : pas encore pris en charge, ça arrive. Goupil fonctionne aujourd'hui sous Linux.",
     revoquer: "Retirer l'accès de Claude", revoque: "Accès retiré : Claude devra redemander ton accord.",
     revoqueImpossible: "Pont non connecté : rien à retirer pour l'instant.",
+    lecture: "Lecture des pages",
+    collecteOui: "✔ Accordée : Claude peut lire les pages du groupe « Claude » et savoir où il navigue.",
+    collecteNon: "✘ Pas accordée : Claude ne peut rien faire dans Firefox.",
+    accorderCollecte: "Accorder",
+    retraitCollecte: "Pour la retirer : Modules complémentaires → Goupil → Permissions et données.",
     sites: "Sites interdits",
     sitesAide: "Un domaine par ligne (sous-domaines compris). Goupil n'y lit rien et n'y fait rien, même si l'onglet est dans le groupe « Claude ». Idéal pour la banque, les impôts, le gestionnaire de mots de passe…",
     general: "Général", pause: "En pause (Claude ne peut plus piloter Firefox)",
@@ -95,7 +100,7 @@ const TEXTES = {
     connexionAide: "Only once, in three steps:",
     etape1: "Click “Copy the prompt” below.",
     etape2: "Paste it into Claude Code (or the Code tab of Claude Desktop) and let it work.",
-    etape3: "Click “Allow” in the Goupil window that opens (Snap Firefox: first in the system window), then restart Claude.",
+    etape3: "Click “Allow” in the Goupil window that opens (Snap Firefox: first in the system window), accept page reading when Firefox asks, then restart Claude.",
     transparence: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in ~/.local/share/goupil/. Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Elsewhere, only small declarations are written: for each Firefox where Goupil is installed, and for each Claude client (Claude Code, Claude Desktop). No administrator password. No port opened on the network: when Firefox cannot start the bridge (Flatpak, Snap) or is not open yet, Claude opens a port on the local loopback (127.0.0.1, reachable from this computer only) while it runs, and the pairing secret is kept in ~/.config/goupil/.",
     copier: "Copy the prompt", copie: "Copied ✔ — paste it into Claude.",
     voirPrompt: "See the prompt before copying it",
@@ -103,6 +108,11 @@ const TEXTES = {
     autreSysteme: "Windows and macOS: not supported yet, coming soon. Goupil works on Linux today.",
     revoquer: "Remove Claude's access", revoque: "Access removed: Claude will have to ask again.",
     revoqueImpossible: "Bridge not connected: nothing to remove right now.",
+    lecture: "Page reading",
+    collecteOui: "✔ Granted: Claude can read the pages of the “Claude” group and know where it browses.",
+    collecteNon: "✘ Not granted: Claude cannot do anything in Firefox.",
+    accorderCollecte: "Grant",
+    retraitCollecte: "To withdraw it: Add-ons → Goupil → Permissions and data.",
     sites: "Blocked sites",
     sitesAide: "One domain per line (subdomains included). Goupil reads nothing and does nothing there, even if the tab is in the “Claude” group. Ideal for your bank, taxes, password manager…",
     general: "General", pause: "Paused (Claude can no longer drive Firefox)",
@@ -176,6 +186,8 @@ async function afficherEtat() {
           : [T.etatOn + (e.boucle ? T.parBoucle : ""), true];
   $("etat").textContent = texte;
   $("etat").className = "etat " + (ok ? "ok" : "ko");
+  $("collecte").textContent = e.collecte ? T.collecteOui : T.collecteNon;
+  $("accorderCollecte").hidden = !!e.collecte;
 }
 
 async function charger() {
@@ -192,6 +204,10 @@ $("copier").addEventListener("click", async () => {
   // Firefox réessaie aussitôt de lancer le pont (au lieu d'attendre 10 s)
   browser.runtime.sendMessage({ type: "reessayer" });
 });
+
+$("pourquoi").textContent = TEXTE_COLLECTE;
+// Directement dans le clic : Firefox l'exige
+$("accorderCollecte").addEventListener("click", () => demanderCollecte().then(afficherEtat));
 
 $("revoquer").addEventListener("click", async () => {
   const fait = await browser.runtime.sendMessage({ type: "revoquer" });

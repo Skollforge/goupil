@@ -11,11 +11,14 @@
 #      entrée étrangère jamais touchée, fichier illisible laissé tel quel,
 #      droits gardés, retrait ; tube nommé, dossier en lien, fichier démesuré ;
 #      entrée de Claude Code lue d'après « claude mcp get » ;
+#    - « etat » : trajet direct « sans objet » pour un Firefox enfermé seul ;
 #    - la CLI embarquée par Claude Desktop installé est trouvée (la plus récente) ;
 #    - le lanceur goupil-mcp : chemins protégés pour le shell.
 #  Usage : python3 tests/installation.py
 # =============================================================================
 import atexit
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -245,6 +248,40 @@ verifier("sans_claude : pas compté comme enregistré", g.enregistrer_dans_claud
 verifier("aucun Claude installé : dit, avec la commande à taper",
          not trouve and any("Aucun Claude" in m for m in messages)
          and any("claude mcp add --scope user firefox" in m for m in messages), messages)
+
+# --- Diagnostic « etat » : trajet direct sans objet pour un Firefox enfermé --------
+def sortie_etat(variantes_avec_goupil, hote="absent", refus=()):
+    """Ce qu'affiche « etat » quand Goupil est dans ces variantes seulement."""
+    vrais = (g.variantes_trouvees, g.etat_hote, g.etat_boucle, g.firefox_snap, g.refus_portail,
+             g.configs_mcp, g.trouver_claude)
+    noms = {v["nom"]: v for v in g.variantes()}
+    g.variantes_trouvees = lambda: [(noms[n], True) for n in variantes_avec_goupil]
+    g.etat_hote, g.etat_boucle = (lambda: hote), (lambda: "pret")
+    g.firefox_snap, g.refus_portail = (lambda: bool(refus)), (lambda: list(refus))
+    g.configs_mcp, g.trouver_claude = (lambda: []), (lambda: None)
+    try:
+        tampon = io.StringIO()
+        with contextlib.redirect_stdout(tampon):
+            g.etat()
+        return tampon.getvalue()
+    finally:
+        (g.variantes_trouvees, g.etat_hote, g.etat_boucle, g.firefox_snap, g.refus_portail,
+         g.configs_mcp, g.trouver_claude) = vrais
+
+
+sans_objet = "ℹ️  Trajet direct : sans objet (boucle locale)"
+texte = sortie_etat(["Firefox Flatpak"])
+verifier("etat, Firefox Flatpak seul : « sans objet », aucun ❌ du trajet direct",
+         sans_objet in texte and "Autorisé dans Firefox" not in texte and "❌ Trajet direct" not in texte, texte)
+texte = sortie_etat(["Firefox Snap"], refus=["snap.firefox"])
+verifier("etat, Snap refusé par le système : « sans objet »", sans_objet in texte, texte)
+texte = sortie_etat(["Firefox Snap"])
+verifier("etat, Snap normal : le ❌ reste (vraie panne)", "❌ Trajet direct" in texte and sans_objet not in texte, texte)
+texte = sortie_etat(["Firefox Flatpak", "Firefox"])
+verifier("etat, Flatpak + Firefox classique : le ❌ reste", "❌ Trajet direct" in texte and sans_objet not in texte, texte)
+texte = sortie_etat(["Firefox Flatpak"], hote="ok")
+verifier("etat, Flatpak avec proxy qui répond : ✅", "✅ Trajet direct" in texte and sans_objet not in texte, texte)
+verifier("installeur : Waterfox + Flatpak, pas « seulement enfermés »", not g.seulement_enfermes())
 
 # --- Lanceur -------------------------------------------------------------------
 texte = g.lanceur_mcp("/usr/bin/python3", Path("/home/a b/goupil.py"))

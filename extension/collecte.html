@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+  collecte.html — ouverte quand Claude demande une action alors que la
+  lecture des pages n'est pas (ou plus) accordée : mise à jour depuis une
+  version qui ne la demandait pas, ou accord retiré dans about:addons.
+  « Accorder » ouvre la question de Firefox ; fermer la fenêtre = plus tard.
+-->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Goupil</title>
+  <style>
+    :root { --fond: #ffffff; --texte: #1c1b22; --doux: #5b5b66; --bord: #d7d7db; --accent: #e66000; }
+    @media (prefers-color-scheme: dark) {
+      :root { --fond: #23222b; --texte: #fbfbfe; --doux: #b0b0bb; --bord: #52525e; --accent: #ff9a3c; }
+    }
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 18px 22px; background: var(--fond); color: var(--texte); }
+    header { display: flex; align-items: center; gap: 10px; }
+    header img { width: 40px; height: 40px; }
+    h1 { font-size: 18px; margin: 0; }
+    p { margin: 10px 0; }
+    .doux { color: var(--doux); font-size: 13px; }
+    .boutons { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+    button { font: inherit; padding: 7px 18px; border-radius: 6px; border: 1px solid var(--bord);
+             background: var(--fond); color: var(--texte); cursor: pointer; }
+    #accorder { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .bandeau { margin: -18px -22px 14px; padding: 8px 22px; background: var(--accent); color: #fff;
+               font-weight: 600; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="bandeau" data-t="bandeau"></div>
+  <header><img src="icone.svg" alt=""><h1 data-t="titre"></h1></header>
+  <p data-t="question"></p>
+  <p id="pourquoi"></p>
+  <p class="doux" data-t="retrait"></p>
+  <p class="doux" id="refus" hidden data-t="refus"></p>
+  <div class="boutons">
+    <button id="plustard" data-t="plustard"></button>
+    <button id="accorder" data-t="accorder" autofocus></button>
+  </div>
+  <script src="donnees.js"></script>
+  <script src="collecte.js"></script>
+</body>
+</html>

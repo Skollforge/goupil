@@ -54,7 +54,6 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 | Firefox en Flatpak | ✅ fonctionne, par la boucle locale (appairage par code, voir plus bas) |
 | LibreWolf, Floorp, Zen, Waterfox | ⚠️ pris en charge (le pont est déclaré à chacune où Goupil est installé), pas encore testés |
 | Claude Desktop (Linux, appli ou Flatpak) | ⚠️ enregistré automatiquement (conversation et onglet Code), pas encore testé |
-| Windows, macOS | ⏳ prévus, pas encore pris en charge |
 | Firefox pour Android | ❌ jamais : voir ci-dessous |
 
 - Claude ne pilote Firefox **que lorsque Firefox est ouvert**.
@@ -64,6 +63,13 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 - Il faut **Python 3.8 ou plus récent**, déjà présent sur toutes les
   distributions Linux grand public (Ubuntu, Fedora, Mint, Debian…).
 
+## La suite
+
+- [x] Linux
+- [ ] Windows
+- [ ] macOS
+- [ ] Traductions
+
 ## Installation en 3 gestes
 
 1. **Installe l'extension** depuis
@@ -72,8 +78,9 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 2. Dans l'onglet **Paramètres**, clique **« Copier le prompt »**, colle-le
    dans **Claude Code** (ou l'onglet Code de Claude Desktop) et laisse-le faire. Il télécharge le pont, **vérifie
    son empreinte**, puis l'installe.
-3. Une petite fenêtre Goupil s'ouvre dans Firefox : clique **« Autoriser »**.
-   Relance Claude (ou tape `/mcp`). Le badge de l'icône passe à **ON**. 🦊
+3. Une petite fenêtre Goupil s'ouvre dans Firefox : clique **« Autoriser »**,
+   puis accepte la **lecture des pages** quand Firefox la demande (voir
+   [Confidentialité](#confidentialité)). Relance Claude (ou tape `/mcp`). Le badge de l'icône passe à **ON**. 🦊
 
 **Firefox en Snap (Ubuntu) ?** Avant la fenêtre de Goupil, une fenêtre du
 **système** demande si Firefox peut lancer « goupil » : clique
@@ -396,10 +403,13 @@ anciennes versions). Il ne reste que l'extension, à retirer dans Firefox
 - Le projet ne collecte **rien** : pas de statistiques, pas de rapports de
   plantage, aucune donnée envoyée au projet. Il n'y a pas de serveur Goupil.
 - Le pont ne garde **aucun journal** sur le disque.
-- À l'installation, Firefox t'annonce que Goupil transmet le **contenu des
-  sites** et l'**activité de navigation** : c'est la déclaration honnête de ce
-  qui précède. Ces données vont au pont, puis à ton client Claude, jamais au
-  projet.
+- **La lecture des pages est facultative.** Rien n'est annoncé à
+  l'installation : Firefox te demande le **contenu des sites** et
+  l'**activité de navigation** quand tu branches Claude, d'un clic dans sa
+  propre question. Ces données vont au pont, puis à ton client Claude, jamais
+  au projet. Sans elles, Claude ne peut rien faire dans Firefox. Tu peux les
+  retirer à tout moment : Modules complémentaires → Goupil → Permissions et
+  données (les options indiquent si elles sont accordées).
 - La seule chose qui quitte ton ordinateur, c'est ce que **Claude lit** dans
   une page (texte, captures d'écran) : elle part chez le fournisseur de l'IA
   **par ton propre client Claude**, exactement comme si tu l'y avais collée

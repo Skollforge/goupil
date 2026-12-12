@@ -31,6 +31,7 @@ const T = (navigator.language || "").toLowerCase().startsWith("fr") ? TEXTES.fr 
 document.documentElement.lang = T === TEXTES.fr ? "fr" : "en";
 
 for (const el of document.querySelectorAll("[data-t]")) el.textContent = T[el.dataset.t];
+document.getElementById("pourquoi").textContent = TEXTE_COLLECTE;
 document.title = `${T.bandeau} — ${T.titre}`;
 
 // La fenêtre s'ajuste à son contenu : selon le bureau (GNOME…), la barre de
@@ -58,4 +59,9 @@ function repondre(accepte) {
   browser.runtime.sendMessage({ type: "reponseAccord", accepte });
 }
 document.getElementById("refuser").addEventListener("click", () => repondre(false));
-document.getElementById("autoriser").addEventListener("click", () => repondre(true));
+// « Autoriser » demande d'abord la lecture des pages à Firefox (directement
+// dans le clic : Firefox l'exige). Refusée là : c'est un refus tout court,
+// un Claude branché qui ne pourrait rien faire ne servirait à rien.
+document.getElementById("autoriser").addEventListener("click", () => {
+  demanderCollecte().then((accorde) => repondre(accorde === true));
+});

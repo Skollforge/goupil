@@ -5,7 +5,8 @@
 #  Pourquoi : « web-ext sign » n'envoie la fiche (résumé, description) qu'à la
 #  création de l'extension ; pour une nouvelle version, il ne met à jour que
 #  la version. La fiche du catalogue restait donc celle de la 0.2.
-#  Ce script envoie docs/amo/metadata.json par l'API officielle d'AMO :
+#  Ce script envoie docs/amo/metadata.json (résumé, description, liens, bouton
+#  de don) par l'API officielle d'AMO :
 #    PATCH /api/v5/addons/addon/<id>/  (authentification JWT HS256)
 #  puis l'icône de la fiche (extension/icones/goupil-128.png) : sans elle,
 #  AMO affiche sa pièce de puzzle par défaut, et Firefox la reprend dans le
@@ -34,7 +35,8 @@ API = f"https://addons.mozilla.org/api/v5/addons/addon/{ID_EXTENSION}/"
 RACINE = Path(__file__).resolve().parent.parent
 FICHE = RACINE / "docs" / "amo" / "metadata.json"
 ICONE = RACINE / "extension" / "icones" / "goupil-128.png"
-CHAMPS = ("summary", "description", "homepage", "support_url")
+# contributions_url : le bouton de don natif d'AMO (Ko-fi est sur sa liste autorisée)
+CHAMPS = ("summary", "description", "homepage", "support_url", "contributions_url")
 
 
 def b64(donnees: bytes) -> str:

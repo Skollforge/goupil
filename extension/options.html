@@ -99,6 +99,14 @@
     </fieldset>
 
     <fieldset>
+      <legend data-t="lecture"></legend>
+      <p id="collecte"></p>
+      <p class="aide" id="pourquoi"></p>
+      <button class="action" id="accorderCollecte" data-t="accorderCollecte" hidden></button>
+      <p class="aide" data-t="retraitCollecte"></p>
+    </fieldset>
+
+    <fieldset>
       <legend data-t="sites"></legend>
       <p class="aide" data-t="sitesAide"></p>
       <textarea id="sites" spellcheck="false" placeholder="mabanque.fr&#10;impots.gouv.fr&#10;gestionnaire-mdp.example"></textarea>
@@ -160,6 +168,7 @@ python3 ~/.local/share/goupil/goupil.py desinstaller</pre>
   </section>
 
   <script src="empreinte.js"></script>
+  <script src="donnees.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

@@ -54,7 +54,6 @@ The tools have the **same names and parameters** as those of the official
 | Firefox as a Flatpak | ✅ works, through the local loopback (pairing by code, see below) |
 | LibreWolf, Floorp, Zen, Waterfox | ⚠️ supported (the bridge is declared to each one where Goupil is installed), not tested yet |
 | Claude Desktop (Linux, app or Flatpak) | ⚠️ registered automatically (chat and Code tab), not tested yet |
-| Windows, macOS | ⏳ planned, not supported yet |
 | Firefox for Android | ❌ never: see below |
 
 - Claude only drives Firefox **while Firefox is open**.
@@ -64,6 +63,13 @@ The tools have the **same names and parameters** as those of the official
 - You need **Python 3.8 or newer**, already present on every mainstream
   Linux distribution (Ubuntu, Fedora, Mint, Debian…).
 
+## Coming next
+
+- [x] Linux
+- [ ] Windows
+- [ ] macOS
+- [ ] Translations
+
 ## Install in 3 steps
 
 1. **Install the extension** from
@@ -72,7 +78,8 @@ The tools have the **same names and parameters** as those of the official
 2. In the **Settings** tab, click **"Copy the prompt"**, paste it into
    **Claude Code** (or the Code tab of Claude Desktop) and let it work. It downloads the bridge, **checks its
    fingerprint**, then installs it.
-3. A small Goupil window opens in Firefox: click **"Allow"**. Restart
+3. A small Goupil window opens in Firefox: click **"Allow"**, then accept
+   **page reading** when Firefox asks (see [Privacy](#privacy)). Restart
    Claude (or type `/mcp`). The icon's badge turns **ON**. 🦊
 
 **Firefox as a Snap (Ubuntu)?** Before Goupil's window, a **system** window
@@ -391,10 +398,13 @@ older versions). Only the extension remains, to be removed in Firefox
 - The project collects **nothing**: no statistics, no crash reports, no data
   sent to the project. There is no Goupil server.
 - The bridge keeps **no log** on disk.
-- At install time, Firefox tells you that Goupil transmits **website
-  content** and **browsing activity**: that is the honest declaration of what
-  follows. This data goes to the bridge, then to your Claude client, never to
-  the project.
+- **Page reading is optional.** Nothing is announced at install time:
+  Firefox asks for **website content** and **browsing activity** when you
+  connect Claude, with one click in its own question. This data goes to the
+  bridge, then to your Claude client, never to the project. Without it,
+  Claude can do nothing in Firefox. Withdraw it at any time: Add-ons →
+  Goupil → Permissions and data (the options page shows whether it is
+  granted).
 - The only thing that leaves your computer is what **Claude reads** in a
   page (text, screenshots): it goes to the AI provider **through your own
   Claude client**, exactly as if you had pasted it there yourself. Claude

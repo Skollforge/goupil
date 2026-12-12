@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Goupil – browser pilot for Claude",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Lets Claude Code drive your everyday Firefox through a local bridge: one prompt to connect, no Node.js, local only. Unofficial.",
   "author": "Skollforge",
   "homepage_url": "https://github.com/Skollforge/goupil",
@@ -10,7 +10,10 @@
     "gecko": {
       "id": "goupil@skollforge.github.io",
       "strict_min_version": "140.0",
-      "data_collection_permissions": { "required": ["websiteContent", "browsingActivity"] }
+      "data_collection_permissions": {
+        "required": ["none"],
+        "optional": ["websiteContent", "browsingActivity"]
+      }
     }
   },
 
@@ -25,7 +28,7 @@
   ],
 
   "background": {
-    "scripts": ["empreinte.js", "background.js"],
+    "scripts": ["empreinte.js", "donnees.js", "background.js"],
     "persistent": true
   },
 
