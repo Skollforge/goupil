@@ -1,0 +1,55 @@
+# =============================================================================
+#  relecture.yml — vérifications automatiques à chaque push et pull request
+#
+#  - lint   : Ruff (Python), ShellCheck (scripts), web-ext lint (extension),
+#             gitleaks (aucun secret dans tout l'historique)
+#  - tests  : la batterie complète (tests/lancer.sh) dans le shell Nix du
+#             dépôt, avec un Firefox sans écran et une maison jetable
+#
+#  Les actions sont épinglées par empreinte de commit (une étiquette peut
+#  être déplacée, une empreinte non) ; le jeton GitHub est en lecture seule.
+# =============================================================================
+name: Relecture
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relecture-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # tout l'historique, pour gitleaks
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Ruff
+        run: nix shell nixpkgs#ruff -c ruff check pont tests outils
+      - name: ShellCheck
+        run: nix shell nixpkgs#shellcheck -c shellcheck -S warning tests/lancer.sh outils/empreinte.sh
+      - name: web-ext lint
+        run: nix shell nixpkgs#web-ext -c web-ext lint --source-dir extension
+      - name: gitleaks
+        run: nix shell nixpkgs#gitleaks -c gitleaks git --no-banner --redact .
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Batterie de tests (Firefox sans écran)
+        run: nix develop -c tests/lancer.sh
