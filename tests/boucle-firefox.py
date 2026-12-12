@@ -46,7 +46,11 @@ def main() -> int:
     code_firefox = None
     limite = time.monotonic() + 20
     while code_firefox is None and time.monotonic() < limite:
-        trouve = re.search(r"GET /code-firefox-(\d{3})-(\d{3}) ", JOURNAL_CODES.read_text(errors="replace"))
+        journal = JOURNAL_CODES.read_text(errors="replace")
+        if "GET /echec-clic-icone " in journal:
+            print("ÉCHEC boucle : un clic sur l'icône a coupé l'appairage (ou mis en pause)")
+            return 1
+        trouve = re.search(r"GET /code-firefox-(\d{3})-(\d{3}) ", journal)
         if trouve:
             code_firefox = f"{trouve.group(1)} {trouve.group(2)}"
         time.sleep(0.3)

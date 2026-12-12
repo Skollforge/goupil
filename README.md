@@ -119,6 +119,8 @@ need to know, without jargon.
 - 🔒 **Never any password.** Goupil refuses to type into a password field
   and never shows what is in one.
 - ⏸️ **One click to stop everything.** A click on the icon pauses Goupil.
+  (During a pairing, it brings the pairing window back instead: refuse
+  there, or tick "Paused" in the options.)
 - ✅ **Checked code.** The extension is reviewed and signed by Mozilla. The
   bridge is open source, and its fingerprint is engraved in the extension:
   a modified version is refused at install time.
@@ -309,6 +311,7 @@ Keyring).** It looks safer, but it would not be:
 
 - a keyring does not separate the programs of one user: once it is unlocked
   (usually at login), any program running under your account can read it
+  (KWallet's per-app prompt trusts the name the app gives itself)
   ([Secret Service specification](https://specifications.freedesktop.org/secret-service/latest-single/),
   [KDE](https://discuss.kde.org/t/kwallet-security-model-access-control-and-isolation/44925));
 - the other copy of the pairing secret lives in the extension's storage, and
@@ -318,9 +321,10 @@ Keyring).** It looks safer, but it would not be:
 - it would tie Goupil to one desktop, and `goupil.py` uses Python's standard
   library only.
 
-What protects these secrets: `600` permissions (you only) and disk
-encryption against a stolen computer. One limit: a Flatpak app granted
-access to your home folder can read them (and your Firefox profile with it).
+What protects these secrets: `600` permissions (you only) and, if your disk
+is encrypted, protection against a stolen computer. Limits: a Flatpak app
+granted access to your home folder can read them (and your Firefox profile
+with it), and backups of `~/.config` carry them too.
 
 ## Tools
 
@@ -362,6 +366,7 @@ shows, line by line, what is in place and what is missing.
 | **ON** | ready | nothing 🦊 |
 | **OFF** | Firefox could not start the bridge | do the install, or restart Firefox right after |
 | **II** | paused | click the icon |
+| **?** | Claude is here through the local loopback, pairing needed (or in progress) | ask Claude for a Firefox action; during a pairing, a click brings its window back |
 | **MAJ** | update needed: the bridge is not at the extension's version | copy the prompt from the options into Claude Code again |
 | **2×** | another Firefox is already using the bridge | close the other Firefox |
 

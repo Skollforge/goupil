@@ -58,7 +58,7 @@ const VERSION_PONT = GOUPIL_PY.version;
 function majBadge() {
   const [texte, couleur, titre] = enPause
     ? ["II", "#b58900", "Goupil : en pause (clic pour reprendre)"]
-    : appairage
+    : fenetreAppairage() !== null
       ? ["?", "#1565c0", "Goupil : appairage en cours (clic pour afficher sa fenêtre)"]
     : aAppairer
       ? ["?", "#1565c0", "Goupil : Claude est là, appairage à faire (demande-lui une action dans Firefox)"]
@@ -396,6 +396,7 @@ async function recevoirAppairage(lien, m) {
     a.minuteur = setTimeout(() => finirAppairage(a, { type: "appairage-refus" }), DELAI_APPAIRAGE);
     try {
       await ouvrirFenetreAppairage(a);
+      majBadge();   // « clic pour afficher sa fenêtre »
     } catch {
       finirAppairage(a, { type: "appairage-refus" });   // impossible d'afficher la fenêtre
     }
@@ -422,6 +423,13 @@ let ouvrirFenetreAppairage = async (a) => {
   a.fenetreId = fenetre.id;
   if (appairage !== a) browser.windows.remove(fenetre.id).catch(() => {});
 };
+
+// La fenêtre de l'appairage en cours, ou null (pas d'appairage, ou fenêtre
+// pas encore ouverte)
+function fenetreAppairage() {
+  return appairage && appairage.fenetreId !== null && appairage.fenetreId !== undefined
+    ? appairage.fenetreId : null;
+}
 
 // Le code de Claude, tapé par l'utilisateur. Bon : on le prouve à Claude et
 // on renvoie notre propre code, à lui donner.
@@ -590,10 +598,13 @@ browser.windows.onRemoved.addListener((id) => {
 // l'appairage, sans moyen de rouvrir la fenêtre. Rien n'est exécuté tant que
 // l'appairage n'est pas fini, et sa fenêtre a son propre bouton « Refuser ».
 function clicIcone() {
-  if (appairage && !enPause) {
-    if (appairage.fenetreId !== null && appairage.fenetreId !== undefined) {
-      browser.windows.update(appairage.fenetreId, { focused: true, state: "normal" }).catch(() => {});
-    }
+  // Seulement si la fenêtre existe (donc un vrai code à taper) : sinon, un
+  // programme qui lance des appairages sans les finir rendrait le clic muet
+  const fenetre = fenetreAppairage();
+  if (fenetre !== null && !enPause) {
+    // Fenêtre disparue entre-temps : le clic redevient la pause
+    browser.windows.update(fenetre, { focused: true, state: "normal" })
+      .catch(() => browser.storage.local.set({ pause: true }).then(appliquerReglages));
     return;
   }
   browser.storage.local.set({ pause: !enPause }).then(appliquerReglages);

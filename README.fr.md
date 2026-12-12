@@ -121,6 +121,8 @@ qu'il faut savoir, sans jargon.
 - 🔒 **Jamais de mot de passe.** Goupil refuse d'écrire dans un champ de mot
   de passe et n'en montre jamais le contenu.
 - ⏸️ **Un clic pour tout arrêter.** Un clic sur l'icône met Goupil en pause.
+  (Pendant un appairage, il ramène plutôt sa fenêtre : refuse-le là, ou
+  coche « En pause » dans les options.)
 - ✅ **Du code vérifié.** L'extension est relue et signée par Mozilla. Le pont
   est open source, et son empreinte est gravée dans l'extension : une version
   modifiée est refusée à l'installation.
@@ -312,7 +314,8 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
 
 - un trousseau ne sépare pas les programmes d'un même utilisateur : une fois
   ouvert (en général dès la connexion), tout programme lancé sous ton compte
-  peut le lire
+  peut le lire (l'invite par appli de KWallet croit le nom que l'appli se
+  donne)
   ([spécification Secret Service](https://specifications.freedesktop.org/secret-service/latest-single/),
   [KDE](https://discuss.kde.org/t/kwallet-security-model-access-control-and-isolation/44925)) ;
 - l'autre copie du secret d'appairage est dans le stockage de l'extension, et
@@ -322,9 +325,10 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
 - ça lierait Goupil à un seul bureau, et `goupil.py` n'utilise que la
   bibliothèque standard de Python.
 
-Ce qui protège ces secrets : les droits `600` (toi seul) et le chiffrement
-du disque contre un ordinateur volé. Une limite : une appli Flatpak à qui on
-a donné accès à ton dossier perso peut les lire (et ton profil Firefox avec).
+Ce qui protège ces secrets : les droits `600` (toi seul) et, si ton disque
+est chiffré, la protection contre un ordinateur volé. Limites : une appli
+Flatpak à qui on a donné accès à ton dossier perso peut les lire (et ton
+profil Firefox avec), et les sauvegardes de `~/.config` les emportent aussi.
 
 ## Outils
 
@@ -367,6 +371,7 @@ affiche, ligne par ligne, ce qui est en place et ce qui manque.
 | **ON** | prêt | rien 🦊 |
 | **OFF** | Firefox n'a pas pu lancer le pont | faire l'installation, ou redémarrer Firefox juste après |
 | **II** | en pause | clic sur l'icône |
+| **?** | Claude est là par la boucle locale, appairage à faire (ou en cours) | demander à Claude une action dans Firefox ; pendant un appairage, un clic ramène sa fenêtre |
 | **MAJ** | le pont n'a pas la version de l'extension | recopier le prompt des options dans Claude Code |
 | **2×** | un autre Firefox utilise déjà le pont | fermer l'autre Firefox |
 
