@@ -28,9 +28,22 @@ spec.loader.exec_module(g)
 JOURNAL_CODES = Path(os.environ["GOUPIL_JOURNAL_CODES"])
 
 
+def premiere_action() -> None:
+    """1re action, refaite tant que Firefox démarre encore (machine lente,
+    CI) : le délai normal du pont (12 s) ne couvre pas un démarrage à froid."""
+    limite = time.monotonic() + 60
+    while True:
+        try:
+            g.demander_a_firefox("tabs_context", {})
+            return
+        except g.FirefoxAbsent:
+            if time.monotonic() >= limite:
+                raise
+
+
 def main() -> int:
     try:
-        g.demander_a_firefox("tabs_context", {})
+        premiere_action()
         print("ÉCHEC boucle : une action est passée sans appairage")
         return 1
     except g.ErreurPilote as e:
