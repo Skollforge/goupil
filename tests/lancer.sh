@@ -109,6 +109,9 @@ ouvrirFenetreAppairage = async (a) => {
   for (let i = 0; i < 60 && appairage === a; i++) {
     const r = await fetch("http://127.0.0.1:47701/code-claude.txt", { cache: "no-store" }).catch(() => null);
     if (r && r.ok) {
+      // Un clic sur l'icône pendant l'appairage ne doit ni le couper ni mettre en pause
+      clicIcone();
+      await new Promise((ok) => setTimeout(ok, 500));
       const { codeFirefox } = await saisirCodeClaude(a, await r.text());
       if (codeFirefox) fetch(`http://127.0.0.1:47701/code-firefox-${codeFirefox.replace(" ", "-")}`).catch(() => {});
       return;

@@ -58,6 +58,8 @@ const VERSION_PONT = GOUPIL_PY.version;
 function majBadge() {
   const [texte, couleur, titre] = enPause
     ? ["II", "#b58900", "Goupil : en pause (clic pour reprendre)"]
+    : appairage
+      ? ["?", "#1565c0", "Goupil : appairage en cours (clic pour afficher sa fenêtre)"]
     : aAppairer
       ? ["?", "#1565c0", "Goupil : Claude est là, appairage à faire (demande-lui une action dans Firefox)"]
       : !connecte
@@ -348,6 +350,7 @@ function finirAppairage(a, message = null) {
   }
   if (message && hote === a.lien) a.lien.postMessage(message);
   if (a.fenetreId !== null && a.fenetreId !== undefined) browser.windows.remove(a.fenetreId).catch(() => {});
+  majBadge();
 }
 
 async function recevoirAppairage(lien, m) {
@@ -360,6 +363,7 @@ async function recevoirAppairage(lien, m) {
     }
     const a = { lien, engagement: m.engagement, fenetreId: null };
     appairage = a;
+    majBadge();
     a.minuteur = setTimeout(() => finirAppairage(a, { type: "appairage-refus" }), 30000);
     a.paire = await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
     a.cle = new Uint8Array(await crypto.subtle.exportKey("raw", a.paire.publicKey));
@@ -580,10 +584,21 @@ browser.windows.onRemoved.addListener((id) => {
   if (appairage && appairage.fenetreId === id) finirAppairage(appairage, { type: "appairage-refus" });
 });
 
-// Clic sur l'icône : pause / reprise (l'interrupteur de sécurité)
-browser.browserAction.onClicked.addListener(() => {
+// Clic sur l'icône : pause / reprise (l'interrupteur de sécurité). Pendant
+// un appairage, le clic ramène sa fenêtre au premier plan au lieu de tout
+// couper : on clique sur le renard pour la retrouver, et la pause annulait
+// l'appairage, sans moyen de rouvrir la fenêtre. Rien n'est exécuté tant que
+// l'appairage n'est pas fini, et sa fenêtre a son propre bouton « Refuser ».
+function clicIcone() {
+  if (appairage && !enPause) {
+    if (appairage.fenetreId !== null && appairage.fenetreId !== undefined) {
+      browser.windows.update(appairage.fenetreId, { focused: true, state: "normal" }).catch(() => {});
+    }
+    return;
+  }
   browser.storage.local.set({ pause: !enPause }).then(appliquerReglages);
-});
+}
+browser.browserAction.onClicked.addListener(clicIcone);
 
 // Réglages : TOUJOURS relus dans le stockage (jamais pris d'un évènement),
 // pour qu'une lecture lente au démarrage ne puisse pas écraser une valeur
