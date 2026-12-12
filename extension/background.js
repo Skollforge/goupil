@@ -625,11 +625,19 @@ let ouvrirFenetreCollecte = async () => {
   }
 };
 
+// Accordée depuis les options ou about:addons : la fenêtre se ferme tout de suite
+browser.permissions.onAdded.addListener(async () => {
+  if (fenetreCollecte !== null && fenetreCollecte !== -1 && await collecteAccordee()) {
+    browser.windows.remove(fenetreCollecte).catch(() => {});
+  }
+});
+
 // Fenêtre fermée sans répondre : c'est un refus
 browser.windows.onRemoved.addListener((id) => {
   if (id === fenetreCollecte) {
     fenetreCollecte = null;
-    collecteRepousseeJusqua = Date.now() + 60000;
+    // Fermée sans accord (« Plus tard ») : pas de nouvelle fenêtre avant 1 min
+    collecteAccordee().then((accordee) => { if (!accordee) collecteRepousseeJusqua = Date.now() + 60000; });
   }
   if (accordEnCours && accordEnCours.fenetreId === id) accordEnCours.conclure(false);
   if (appairage && appairage.fenetreId === id) finirAppairage(appairage, { type: "appairage-refus" });
@@ -852,6 +860,25 @@ browser.tabs.onUpdated.addListener((tabId, changement) => {
   // Déjà noté par ajouterAuGroupe (même groupe) : on garde l'instant d'avant
   if (!e || e.groupId !== changement.groupId) entreeGroupe.set(tabId, { groupId: changement.groupId, t: Date.now() });
 });
+
+// Un groupe existant renommé « Claude » : ses onglets deviennent accessibles
+// à cet instant, rien de leur passé ne doit suivre
+const titresGroupes = new Map();   // groupId → titre connu
+if (groupesDisponibles) {
+  browser.tabGroups.query({}).then((groupes) => {
+    for (const g of groupes) titresGroupes.set(g.id, g.title);
+  }, () => {});
+  browser.tabGroups.onUpdated.addListener(async (g) => {
+    const avant = titresGroupes.get(g.id);
+    titresGroupes.set(g.id, g.title);
+    if (g.title !== TITRE_GROUPE || avant === TITRE_GROUPE) return;
+    const maintenant = Date.now();
+    for (const o of await browser.tabs.query({ groupId: g.id })) {
+      entreeGroupe.set(o.id, { groupId: g.id, t: maintenant });
+    }
+  });
+  browser.tabGroups.onRemoved.addListener((g) => titresGroupes.delete(g.id));
+}
 
 // Vérifie qu'un onglet appartient au groupe (et n'affiche pas un site
 // interdit, sauf { memeInterdit: true } pour le fermer ou en partir)
