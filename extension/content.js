@@ -99,10 +99,21 @@
   let compteurRef = 0;
   const refVersElement = new Map();      // "ref_N" → WeakRef(élément)
   const elementVersRef = new WeakMap();  // élément → "ref_N"
+  let seuilMenage = 20000;               // taille qui déclenche l'oubli des références mortes
 
   function refDe(el) {
     let ref = elementVersRef.get(el);
     if (!ref) {
+      // Longue session sur une page qui recrée sans cesse ses éléments : on
+      // oublie de temps en temps les références des éléments disparus
+      if (refVersElement.size >= seuilMenage) {
+        for (const [r, faible] of refVersElement) {
+          const ancien = faible.deref();
+          if (!ancien || !ancien.isConnected) refVersElement.delete(r);
+        }
+        // Tout encore vivant : prochain ménage plus loin (pas un parcours à chaque ref)
+        seuilMenage = Math.max(20000, refVersElement.size * 2);
+      }
       ref = `ref_${++compteurRef}`;
       elementVersRef.set(el, ref);
       refVersElement.set(ref, new WeakRef(el));
