@@ -457,9 +457,9 @@ projects going.
   Skollforge · © Skollforge — vibe coding 2026\*
 - 95% vibe coding.
 - **Reviewed by**: 6 AI reviewers Claude Opus 5.5, Anthropic (quality, performance,
-  security, privileges, privacy, personal data) · tools Bandit, Ruff,
-  ShellCheck, Semgrep, gitleaks — full review of v0.5.0, 12/11/2026:
-  7 critical or important issues found, 7 fixed.
+  security, privileges, privacy, personal data) · Qwen3-Coder, Alibaba, run
+  locally · tools Bandit, Ruff, ShellCheck, Semgrep, gitleaks — full review
+  of v0.5.1, 12/12/2026: 2 critical or important issues found, 2 fixed.
 
 \* *AI-assisted development, under the supervision of a human who steers,
 tests and validates.*
