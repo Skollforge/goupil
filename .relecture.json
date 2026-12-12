@@ -1,23 +1,27 @@
 {
   "format": 1,
-  "commit": "c200df103f49ed2a1e47faa74c0d6ac704faafb6",
-  "empreinte": "ac3b36b759c5ed0026bc811d5be5a804f54acc6cdb7eb4206986062280dcab6f",
-  "date": "2026-12-11",
+  "commit": "ac2746f5c6616425f9866bd71d7064edb781e076",
+  "empreinte": "c26fb7d3cfd00e69b1825f5730bf731cb8fb8c159bec34b026057ca410fe3dba",
+  "date": "2026-12-12",
   "niveau": "push",
-  "version": "v0.5.0",
+  "version": null,
   "relecteurs": [
-    "Claude Opus 5.5 — qualité"
+    "Claude Opus 5.5 — qualité",
+    "Claude Opus 5.5 — performance",
+    "Claude Opus 5.5 — sécurité",
+    "Claude Opus 5.5 — infos personnelles"
   ],
   "outils": [
     "gitleaks 8.30.1",
+    "ShellCheck 0.11.0",
     "Ruff 0.15.14",
     "Bandit 1.9.4"
   ],
   "trouves": {
     "critique": 0,
-    "important": 1,
-    "mineur": 5,
-    "suggestion": 0
+    "important": 0,
+    "mineur": 2,
+    "suggestion": 2
   },
   "ouverts": {
     "critique": 0,
