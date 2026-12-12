@@ -39,6 +39,7 @@ def premiere_action() -> None:
         except g.FirefoxAbsent:
             if time.monotonic() >= limite:
                 raise
+            time.sleep(0.5)
 
 
 def main() -> int:

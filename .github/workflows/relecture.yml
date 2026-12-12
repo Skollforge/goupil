@@ -25,8 +25,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: relecture-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # main : chaque commit est vérifié
+  # PR : un groupe par branche, l'ancien run est annulé. Ailleurs : un groupe
+  # par commit, donc rien n'est jamais annulé ni sauté sur main
+  group: relecture-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -38,14 +40,16 @@ jobs:
           fetch-depth: 0          # tout l'historique, pour gitleaks
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      # L'action écrit le jeton du job dans nix.conf, lisible par tout le job :
-      # inutile ici (nixpkgs vient du cache), on le retire
+      # L'action écrit le jeton du job dans nix.conf, lisible par tout le job.
+      # Il ne sert qu'à télécharger nixpkgs depuis GitHub (une requête par job,
+      # bien sous le quota anonyme) : on le retire avant le code du dépôt
       - name: Jeton GitHub retiré de nix.conf
         run: sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf
       - name: Ruff
         run: nix shell --inputs-from . nixpkgs#ruff -c ruff check pont tests outils
       - name: ShellCheck
-        run: git ls-files -z '*.sh' | xargs -0 nix shell --inputs-from . nixpkgs#shellcheck -c shellcheck -S warning
+        shell: bash   # pipefail : un échec de git ls-files n'est pas avalé
+        run: git ls-files -z '*.sh' | xargs -0 -r nix shell --inputs-from . nixpkgs#shellcheck -c shellcheck -S warning
       - name: web-ext lint
         run: nix shell --inputs-from . nixpkgs#web-ext -c web-ext lint --source-dir extension
       - name: gitleaks
@@ -61,8 +65,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      # L'action écrit le jeton du job dans nix.conf, lisible par tout le job :
-      # inutile ici (nixpkgs vient du cache), on le retire
+      # L'action écrit le jeton du job dans nix.conf, lisible par tout le job.
+      # Il ne sert qu'à télécharger nixpkgs depuis GitHub (une requête par job,
+      # bien sous le quota anonyme) : on le retire avant le code du dépôt
       - name: Jeton GitHub retiré de nix.conf
         run: sudo sed -i '/^access-tokens/d' /etc/nix/nix.conf
       - name: Batterie de tests (Firefox sans écran)
