@@ -2519,6 +2519,10 @@ def desinstaller() -> int:
                 except FileNotFoundError:
                     pass
         retirer_dossier_vide(dossier_secrets)
+    # Firefox Snap : la réponse donnée à la fenêtre du système (oui ou non) est
+    # gardée par le portail ; on l'efface aussi (la question reviendra)
+    if firefox_snap() and shutil.which("gdbus") and effacer_refus_portail("snap.firefox"):
+        dire("🗑️  Retiré : la réponse du système à « Firefox peut-il lancer goupil ? » (Firefox Snap)")
     dossier = dossier_installation()
     if dossier.is_dir():
         shutil.rmtree(dossier)

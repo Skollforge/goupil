@@ -24,9 +24,14 @@ const TEXTE_COLLECTE = (navigator.language || "").toLowerCase().startsWith("fr")
 
 // Demande les deux types d'un coup. À appeler DIRECTEMENT dans un clic (sans
 // « await » avant) : Firefox n'accepte la demande que pendant une action de
-// l'utilisateur. Déjà accordés : true, sans question.
+// l'utilisateur. Déjà accordés : true, sans question. Si Firefox ne sait pas
+// la poser (navigateur dérivé sans collecte facultative…), même verdict que
+// la vérification faite à chaque action.
 function demanderCollecte() {
-  return browser.permissions.request({ data_collection: COLLECTE }).catch(() => false);
+  return browser.permissions.request({ data_collection: COLLECTE }).catch((e) => {
+    console.warn("Goupil : demande de lecture des pages impossible :", e);
+    return collecteAccordeeParFirefox();
+  });
 }
 
 // Les deux types sont-ils accordés ?

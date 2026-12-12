@@ -550,8 +550,13 @@ async function traiter(port, requete) {
     // action, pour qu'un retrait dans about:addons compte tout de suite)
     if (!(await collecteAccordee())) {
       ouvrirFenetreCollecte();
-      throw new Error("La lecture des pages n'est pas accordée dans Firefox. Une fenêtre « Goupil » vient "
-        + "de s'ouvrir : demande à l'utilisateur d'y cliquer « Accorder », puis réessaie.");
+      throw new Error("La lecture des pages n'est pas accordée dans Firefox. Demande à l'utilisateur de "
+        + "l'accorder : bouton « Accorder » dans la fenêtre « Goupil » de Firefox, ou dans les options de "
+        + "Goupil (Lecture des pages). Puis réessaie.");
+    }
+    if (fenetreCollecte !== null && fenetreCollecte !== -1) {
+      // Accordée ailleurs (options, about:addons) : la fenêtre n'a plus lieu d'être
+      browser.windows.remove(fenetreCollecte).catch(() => {});
     }
     reponse = { id, result: await action(params) };
   } catch (e) {
@@ -603,13 +608,12 @@ let demanderAccord = async () => {
 // ---------------------------------------------------------------------------
 let collecteAccordee = collecteAccordeeParFirefox;
 let fenetreCollecte = null;    // id de la fenêtre ouverte, -1 pendant son ouverture
+let collecteRepousseeJusqua = 0;   // fermée sans accord (« Plus tard ») : on ne la rouvre pas tout de suite
 
 let ouvrirFenetreCollecte = async () => {
-  if (fenetreCollecte !== null) {
-    // Déjà là : on la ramène devant, une seule à la fois
-    if (fenetreCollecte !== -1) browser.windows.update(fenetreCollecte, { focused: true }).catch(() => {});
-    return;
-  }
+  // Une seule à la fois, et pas de fenêtre qui revient voler le focus à
+  // chaque essai de Claude : l'erreur qu'il reçoit dit déjà quoi faire
+  if (fenetreCollecte !== null || Date.now() < collecteRepousseeJusqua) return;
   fenetreCollecte = -1;
   try {
     const fenetre = await browser.windows.create({
@@ -623,7 +627,10 @@ let ouvrirFenetreCollecte = async () => {
 
 // Fenêtre fermée sans répondre : c'est un refus
 browser.windows.onRemoved.addListener((id) => {
-  if (id === fenetreCollecte) fenetreCollecte = null;
+  if (id === fenetreCollecte) {
+    fenetreCollecte = null;
+    collecteRepousseeJusqua = Date.now() + 60000;
+  }
   if (accordEnCours && accordEnCours.fenetreId === id) accordEnCours.conclure(false);
   if (appairage && appairage.fenetreId === id) finirAppairage(appairage, { type: "appairage-refus" });
 });
@@ -809,18 +816,42 @@ async function ongletsDuGroupe() {
 }
 
 async function ajouterAuGroupe(tabId) {
+  const avant = Date.now();
   if (!groupesDisponibles) {
     ongletsSansGroupe.add(tabId);
+    entreeGroupe.set(tabId, { groupId: -2, t: avant });
     return;
   }
   const groupe = await groupeClaude();
   if (groupe) {
     await browser.tabs.group({ tabIds: [tabId], groupId: groupe.id });
+    entreeGroupe.set(tabId, { groupId: groupe.id, t: avant });
   } else {
     const groupId = await browser.tabs.group({ tabIds: [tabId] });
+    entreeGroupe.set(tabId, { groupId, t: avant });
     await browser.tabGroups.update(groupId, { title: TITRE_GROUPE, color: "orange" });
   }
 }
+
+// Quand chaque onglet est entré dans son groupe actuel : les journaux
+// (réseau, console) d'avant ne sont JAMAIS remis à Claude. Sinon, un onglet
+// ordinaire glissé dans le groupe livrerait tout ce qui s'y est passé avant
+// (pages consultées, recherches). Onglet déjà dans le groupe quand
+// l'extension démarre : depuis ce démarrage.
+const DEMARRAGE = Date.now();
+const entreeGroupe = new Map();   // tabId → { groupId, t }
+
+function depuisEntree(tabId) {
+  const e = entreeGroupe.get(tabId);
+  return e ? e.t : DEMARRAGE;
+}
+
+browser.tabs.onUpdated.addListener((tabId, changement) => {
+  if (changement.groupId === undefined) return;
+  const e = entreeGroupe.get(tabId);
+  // Déjà noté par ajouterAuGroupe (même groupe) : on garde l'instant d'avant
+  if (!e || e.groupId !== changement.groupId) entreeGroupe.set(tabId, { groupId: changement.groupId, t: Date.now() });
+});
 
 // Vérifie qu'un onglet appartient au groupe (et n'affiche pas un site
 // interdit, sauf { memeInterdit: true } pour le fermer ou en partir)
@@ -1060,6 +1091,7 @@ function noterRequete(details, erreur) {
     statut: erreur ? `ERREUR ${erreur}` : details.statusCode,
     type: details.type,
     url: masquerUrl(details.url),
+    t: Date.now(),
   });
   if (entree.requetes.length > RESEAU_MAX) entree.requetes.shift();
 }
@@ -1068,6 +1100,7 @@ browser.webRequest.onCompleted.addListener((d) => noterRequete(d), { urls: ["<al
 browser.webRequest.onErrorOccurred.addListener((d) => noterRequete(d, d.error), { urls: ["<all_urls>"] });
 browser.tabs.onRemoved.addListener((tabId) => {
   reseau.delete(tabId);
+  entreeGroupe.delete(tabId);
   reperes.delete(tabId);
   ongletsSansGroupe.delete(tabId);
 });
@@ -1199,13 +1232,15 @@ const ACTIONS = {
   async read_console_messages(params) {
     await ongletAutorise(params.tabId);
     return versPage(params.tabId, { cmd: "console", pattern: params.pattern, onlyErrors: params.onlyErrors,
-      clear: params.clear, limit: params.limit });
+      clear: params.clear, limit: params.limit, depuis: depuisEntree(params.tabId) });
   },
 
   async read_network_requests({ tabId, urlPattern, clear, limit = 100 }) {
     await ongletAutorise(tabId);
     const entree = reseau.get(tabId);
-    let requetes = entree ? entree.requetes : [];
+    // Rien d'avant l'entrée de l'onglet dans le groupe « Claude »
+    const depuis = depuisEntree(tabId);
+    let requetes = entree ? entree.requetes.filter((r) => r.t >= depuis) : [];
     if (urlPattern) requetes = requetes.filter((r) => r.url.includes(urlPattern));
     const total = requetes.length;
     requetes = requetes.slice(-limit);

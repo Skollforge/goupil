@@ -390,7 +390,8 @@ python3 ~/.local/share/goupil/goupil.py desinstaller
 
 removes the bridge, the declarations to Firefox, the Claude Code entry and
 the secrets in `~/.config/goupil/` (`autorisation`, `boucle`, and those of
-older versions). Only the extension remains, to be removed in Firefox
+older versions), and with a Snap Firefox the system's answer to "may Firefox
+start goupil?". Only the extension remains, to be removed in Firefox
 (`about:addons`).
 
 ## Privacy
@@ -405,11 +406,14 @@ older versions). Only the extension remains, to be removed in Firefox
   Claude can do nothing in Firefox. Withdraw it at any time: Add-ons →
   Goupil → Permissions and data (the options page shows whether it is
   granted).
-- The only thing that leaves your computer is what **Claude reads** in a
-  page (text, screenshots): it goes to the AI provider **through your own
-  Claude client**, exactly as if you had pasted it there yourself. Claude
-  Code may also keep screenshots in its session history
-  (`~/.claude/projects/`).
+- Apart from the one-time download of the bridge from GitHub at install
+  time, the only thing that leaves your computer is what **Claude reads** in
+  a page (text, screenshots): it goes to the AI provider **through your own
+  Claude client**, exactly as if you had pasted it there yourself.
+- Claude Code keeps in its session history (`~/.claude/projects/`)
+  everything Claude reads or types through Goupil: page text, addresses,
+  screenshots (about 30 days by default, adjustable with
+  `cleanupPeriodDays`).
 
 ## Development
 

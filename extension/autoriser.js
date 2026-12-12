@@ -14,6 +14,7 @@ const TEXTES = {
     question: "Un client Claude (par exemple Claude Code) veut piloter ce Firefox à travers Goupil.",
     portee: "Il n'agira que dans le groupe d'onglets « Claude », jamais sur tes sites interdits, et n'écrira jamais dans un champ de mot de passe. Tu pourras retirer cet accès à tout moment dans les options de Goupil.",
     prudence: "Si tu n'as rien demandé de tel, refuse.",
+    collecteRefusee: "Sans la lecture des pages, Claude ne pourrait rien faire : clique de nouveau « Autoriser » et accepte-la dans la question de Firefox, ou Refuser.",
     decompte: (s) => `Sans réponse, refus automatique dans ${s} s.`,
     refuser: "Refuser", autoriser: "Autoriser",
   },
@@ -23,6 +24,7 @@ const TEXTES = {
     question: "A Claude client (for example Claude Code) wants to drive this Firefox through Goupil.",
     portee: "It will only act in the “Claude” tab group, never on your blocked sites, and will never type into a password field. You can remove this access at any time in Goupil's options.",
     prudence: "If you did not ask for this, refuse.",
+    collecteRefusee: "Without page reading, Claude could not do anything: click “Allow” again and accept it in Firefox's question, or Refuse.",
     decompte: (s) => `No answer: refused automatically in ${s} s.`,
     refuser: "Refuse", autoriser: "Allow",
   },
@@ -60,8 +62,16 @@ function repondre(accepte) {
 }
 document.getElementById("refuser").addEventListener("click", () => repondre(false));
 // « Autoriser » demande d'abord la lecture des pages à Firefox (directement
-// dans le clic : Firefox l'exige). Refusée là : c'est un refus tout court,
-// un Claude branché qui ne pourrait rien faire ne servirait à rien.
+// dans le clic : Firefox l'exige). Refusée là : on l'explique et on laisse
+// réessayer (un Claude branché qui ne pourrait rien faire ne servirait à
+// rien) ; « Refuser » ou le délai restent les seuls refus.
 document.getElementById("autoriser").addEventListener("click", () => {
-  demanderCollecte().then((accorde) => repondre(accorde === true));
+  demanderCollecte().then((accorde) => {
+    if (accorde) {
+      repondre(true);
+    } else {
+      document.getElementById("collecteRefusee").hidden = false;
+      ajusterHauteur();
+    }
+  });
 });

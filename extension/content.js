@@ -871,8 +871,9 @@
   // ---------------------------------------------------------------------------
   //  Console
   // ---------------------------------------------------------------------------
-  function lireConsole({ pattern, onlyErrors, clear, limit = 100 }) {
-    let messages = consoleJournal;
+  function lireConsole({ pattern, onlyErrors, clear, limit = 100, depuis = 0 }) {
+    // Rien d'avant l'entrée de l'onglet dans le groupe « Claude »
+    let messages = consoleJournal.filter((m) => m.t >= depuis);
     if (onlyErrors) messages = messages.filter((m) => m.niveau === "error" || m.niveau === "exception");
     if (pattern) {
       let re;

@@ -395,7 +395,8 @@ python3 ~/.local/share/goupil/goupil.py desinstaller
 
 retire le pont, les déclarations à Firefox, l'entrée de Claude Code et
 les secrets de `~/.config/goupil/` (`autorisation`, `boucle`, et ceux des
-anciennes versions). Il ne reste que l'extension, à retirer dans Firefox
+anciennes versions), et avec un Firefox Snap la réponse du système à « Firefox
+peut-il lancer goupil ? ». Il ne reste que l'extension, à retirer dans Firefox
 (`about:addons`).
 
 ## Confidentialité
@@ -410,11 +411,14 @@ anciennes versions). Il ne reste que l'extension, à retirer dans Firefox
   au projet. Sans elles, Claude ne peut rien faire dans Firefox. Tu peux les
   retirer à tout moment : Modules complémentaires → Goupil → Permissions et
   données (les options indiquent si elles sont accordées).
-- La seule chose qui quitte ton ordinateur, c'est ce que **Claude lit** dans
+- À part le téléchargement unique du pont depuis GitHub à l'installation,
+  la seule chose qui quitte ton ordinateur, c'est ce que **Claude lit** dans
   une page (texte, captures d'écran) : elle part chez le fournisseur de l'IA
   **par ton propre client Claude**, exactement comme si tu l'y avais collée
-  toi-même. Claude Code peut aussi garder les captures d'écran dans
-  l'historique de ses sessions (`~/.claude/projects/`).
+  toi-même.
+- Claude Code garde dans l'historique de ses sessions (`~/.claude/projects/`)
+  tout ce que Claude lit ou tape par Goupil : texte des pages, adresses,
+  captures (environ 30 jours par défaut, réglable par `cleanupPeriodDays`).
 
 ## Développement
 
