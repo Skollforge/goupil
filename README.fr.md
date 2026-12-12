@@ -307,6 +307,25 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
 **Hors de portée** : un logiciel malveillant qui tourne déjà sous ton compte
 (il lit déjà ton profil Firefox) et l'injection de prompt (voir plus haut).
 
+**Pourquoi les secrets sont des fichiers, et pas dans le trousseau du système
+(KWallet, GNOME Keyring).** Ça a l'air plus sûr, mais ça ne le serait pas :
+
+- un trousseau ne sépare pas les programmes d'un même utilisateur : une fois
+  ouvert (en général dès la connexion), tout programme lancé sous ton compte
+  peut le lire
+  ([spécification Secret Service](https://specifications.freedesktop.org/secret-service/latest-single/),
+  [KDE](https://discuss.kde.org/t/kwallet-security-model-access-control-and-isolation/44925)) ;
+- l'autre copie du secret d'appairage est dans le stockage de l'extension, et
+  une extension Firefox n'a pas accès au trousseau du système ;
+- un programme qui lit `~/.config/goupil/` lit aussi ton profil Firefox
+  (cookies, sessions ouvertes), qui vaut bien plus que ce secret ;
+- ça lierait Goupil à un seul bureau, et `goupil.py` n'utilise que la
+  bibliothèque standard de Python.
+
+Ce qui protège ces secrets : les droits `600` (toi seul) et le chiffrement
+du disque contre un ordinateur volé. Une limite : une appli Flatpak à qui on
+a donné accès à ton dossier perso peut les lire (et ton profil Firefox avec).
+
 ## Outils
 
 | Outil | Rôle |

@@ -304,6 +304,24 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
 **Out of reach**: malicious software already running under your account
 (it can already read your Firefox profile) and prompt injection (see above).
 
+**Why the secrets are files, not in the system keyring (KWallet, GNOME
+Keyring).** It looks safer, but it would not be:
+
+- a keyring does not separate the programs of one user: once it is unlocked
+  (usually at login), any program running under your account can read it
+  ([Secret Service specification](https://specifications.freedesktop.org/secret-service/latest-single/),
+  [KDE](https://discuss.kde.org/t/kwallet-security-model-access-control-and-isolation/44925));
+- the other copy of the pairing secret lives in the extension's storage, and
+  a Firefox extension has no access to the system keyring;
+- a program that can read `~/.config/goupil/` can also read your Firefox
+  profile (cookies, open sessions), which is worth far more than this secret;
+- it would tie Goupil to one desktop, and `goupil.py` uses Python's standard
+  library only.
+
+What protects these secrets: `600` permissions (you only) and disk
+encryption against a stolen computer. One limit: a Flatpak app granted
+access to your home folder can read them (and your Firefox profile with it).
+
 ## Tools
 
 | Tool | Role |
