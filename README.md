@@ -250,7 +250,7 @@ Then, once: `claude mcp add --scope user firefox -- goupil mcp`.
 ### Windows (PowerShell)
 
 Replace `<sha256>` with the fingerprint shown under **Troubleshooting** in the
-extension's options (or in the README of the release):
+extension's options:
 
 ```powershell
 $d = Join-Path $env:LOCALAPPDATA 'Goupil'; New-Item -ItemType Directory -Force $d | Out-Null

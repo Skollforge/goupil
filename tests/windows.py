@@ -80,6 +80,8 @@ class FauxRegistre:
         return self.Cle(cle)
 
     def QueryValueEx(self, k, nom):
+        if self.cles[k.nom] is None:
+            raise PermissionError(nom)
         if nom not in self.cles[k.nom]:
             raise FileNotFoundError(nom)
         return self.cles[k.nom][nom], self.REG_SZ
@@ -114,6 +116,13 @@ texte = g.lanceur_hote_windows("C:\\Users\\Zoé\\AppData\\Local\\Python\\python.
 verifier("bat : ASCII seul, fins de ligne Windows, chemin du pont relatif",
          texte.isascii() and texte.count("\r\n") == 3 and texte.rstrip().endswith('"%~dp0goupil.py" hote')
          and "%LOCALAPPDATA%\\Python\\python.exe" in texte, texte)
+bat = MAISON / "essai.bat"
+relus = []
+for python in ("C:\\Users\\Zoé\\AppData\\Local\\Python\\python.exe", "C:\\Py%thon\\$Py\\python.exe"):
+    bat.write_text(g.lanceur_hote_windows(python), encoding="ascii")
+    relus.append(str(g.python_du_lanceur(bat)) == python)
+bat.unlink()
+verifier("lanceur : le Python inscrit se relit (aller-retour, % et $ compris)", all(relus), relus)
 os.environ.update(APPDATA=str(APPDATA), LOCALAPPDATA=str(LOCAL))
 os.environ.pop("USERPROFILE")
 
@@ -143,6 +152,18 @@ verifier("déclaration : la clé du registre", g.dossiers_hotes_a_declarer() == 
 
 # --- Registre ---------------------------------------------------------------------
 cle = g.CLE_REGISTRE
+registre.cles[cle] = {}   # clé sans valeur par défaut : à nous de la remplir
+g.declarer(cle, "{}")
+verifier("clé vide : remplie avec notre manifeste", g.est_notre_manifeste(registre.cles[cle][""]))
+verifier("notre manifeste reconnu quelle que soit la casse",
+         g.est_notre_manifeste(str(g.manifeste_windows()).upper())
+         and not g.est_notre_manifeste(str(g.manifeste_windows()) + ".autre"))
+registre.cles[cle] = None   # illisible
+try:
+    g.declarer(cle, "{}")
+    verifier("clé illisible jamais écrasée", False, "écrasée")
+except g.ErreurPilote as e:
+    verifier("clé illisible jamais écrasée (dit « illisible »)", "illisible" in str(e), e)
 registre.cles[cle] = {"": "C:\\autre\\programme.json"}
 try:
     g.declarer(cle, "{}")
@@ -180,9 +201,26 @@ verifier("configs : Goupil ajouté partout, BOM accepté, autre serveur gardé",
 verifier("configs : rien à refaire la 2e fois",
          [g.enregistrer_json(c, commande, False) for _, c in configs] == ["deja"] * 3)
 verifier("configs : aucun fichier provisoire laissé",
-         not list(LOCAL.rglob("*.goupil.tmp")) and not list(APPDATA.rglob("*.goupil.tmp")))
+         not list(LOCAL.rglob("*.tmp")) and not list(APPDATA.rglob("*.tmp")))
 verifier("configs : retrait", all(g.retirer_json(c) for _, c in configs)
          and "firefox" not in json.loads((store / "claude_desktop_config.json").read_text())["mcpServers"])
+
+# --- Installation refusée : rien ne reste -------------------------------------------------
+refuse = MAISON / "refus-Goupil"
+refuse.mkdir()
+(refuse / "goupil.py.new").write_text("x")
+g.abandonner_installation(refuse / "goupil.py.new", refuse)
+verifier("refus : .new et dossier vide retirés", not refuse.exists())
+refuse.mkdir()
+for nom in ("goupil.py", "goupil-hote.bat", "goupil.py.new"):
+    (refuse / nom).write_text("x")
+g.abandonner_installation(refuse / "goupil.py", refuse)
+verifier("refus : installation antérieure gardée, seul le .new retiré",
+         sorted(f.name for f in refuse.iterdir()) == ["goupil-hote.bat", "goupil.py"])
+shutil.rmtree(refuse)
+verifier("chemins affichés : « ~ » quelle que soit la casse (Windows)",
+         g.court(str(Path.home()).upper() + os.sep + "x").startswith("~")
+         if str(Path.home()).upper() != str(Path.home()) else True)
 
 # --- Installation complète, puis désinstallation ----------------------------------------
 attentes = []
@@ -349,7 +387,9 @@ faux.close()
 mort = subprocess.Popen([sys.executable, "-c", "pass"])
 mort.wait()
 g.ecrire_fichier(prise, json.dumps({"port": 9, "cle": "11" * 32, "pid": mort.pid}), 0o600)
-verifier("prise.json d'un hôte mort : ignoré et effacé", g.lire_prise(prise) is None and not prise.exists())
+verifier("prise.json d'un hôte mort : ignoré (pas effacé : un nouvel hôte a pu le remplacer)",
+         g.lire_prise(prise) is None and prise.exists())
+prise.unlink()
 verifier("diagnostic : aucun chemin du compte dans la commande proposée",
          str(MAISON) not in g.commande_diagnostic(), g.commande_diagnostic())
 
