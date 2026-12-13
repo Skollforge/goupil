@@ -191,6 +191,8 @@ Since Python has no "Unix socket" on Windows, Claude and the bridge talk over
 key stored in `prise.json`: each side proves to the other that it knows it
 before anything else. A program that cannot read that file (another Windows
 account) can neither pose as Claude nor make an approval window appear.
+If Firefox cannot start the bridge (Microsoft Store Firefox, for instance),
+Goupil falls back to the local loopback with pairing codes, as on Linux.
 
 ## Manual install
 
@@ -244,6 +246,21 @@ services.goupil.enable = true;   # "goupil" command + declaration to Firefox
 ```
 
 Then, once: `claude mcp add --scope user firefox -- goupil mcp`.
+
+### Windows (PowerShell)
+
+Replace `<sha256>` with the fingerprint shown under **Troubleshooting** in the
+extension's options (or in the README of the release):
+
+```powershell
+$d = Join-Path $env:LOCALAPPDATA 'Goupil'; New-Item -ItemType Directory -Force $d | Out-Null
+curl.exe -fsSL -o "$d\goupil.py.new" https://raw.githubusercontent.com/Skollforge/goupil/v0.6.0/pont/goupil.py
+(Get-FileHash -Algorithm SHA256 "$d\goupil.py.new").Hash -eq '<sha256>'   # must print True
+py -3 "$d\goupil.py.new" installer
+```
+
+In an ordinary PowerShell window (not as administrator, not from a Microsoft
+Store app), with Python from python.org.
 
 ## How it works under the hood
 
@@ -412,14 +429,14 @@ shows, line by line, what is in place and what is missing.
 python3 ~/.local/share/goupil/goupil.py desinstaller
 ```
 
-On Windows (PowerShell): `py "$env:LOCALAPPDATA\Goupil\goupil.py" desinstaller`
-(removes the `Goupil` folder and the registry key).
-
 removes the bridge, the declarations to Firefox, the Claude Code entry and
 the secrets in `~/.config/goupil/` (`autorisation`, `boucle`, and those of
 older versions), and with a Snap Firefox the system's answer to "may Firefox
 start goupil?". Only the extension remains, to be removed in Firefox
 (`about:addons`).
+
+On Windows (PowerShell): `py "$env:LOCALAPPDATA\Goupil\goupil.py" desinstaller`
+removes the `Goupil` folder, the registry key and the Claude entries.
 
 ## Privacy
 

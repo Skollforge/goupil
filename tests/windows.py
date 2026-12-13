@@ -112,7 +112,7 @@ except ValueError:
     verifier("bat : accent hors du profil refusé", True)
 texte = g.lanceur_hote_windows("C:\\Users\\Zoé\\AppData\\Local\\Python\\python.exe")
 verifier("bat : ASCII seul, fins de ligne Windows, chemin du pont relatif",
-         texte.isascii() and texte.count("\r\n") == 3 and '"%~dp0goupil.py" hote %*' in texte
+         texte.isascii() and texte.count("\r\n") == 3 and texte.rstrip().endswith('"%~dp0goupil.py" hote')
          and "%LOCALAPPDATA%\\Python\\python.exe" in texte, texte)
 os.environ.update(APPDATA=str(APPDATA), LOCALAPPDATA=str(LOCAL))
 os.environ.pop("USERPROFILE")
@@ -169,8 +169,8 @@ configs = g.configs_mcp()
 verifier("configs : classique, Store et Claude-Data ; jamais celle d'un Claude jamais lancé",
          [c for _, c in configs] == [classique / "claude_desktop_config.json", store / "claude_desktop_config.json",
                                      donnees / "claude_desktop_config.json"], configs)
-verifier("configs : nommées « appli » et « Store »",
-         [n for n, _ in configs] == ["Claude Desktop (appli)", "Claude Desktop (Store)", "Claude Desktop (Store)"])
+verifier("configs : nommées « appli », « Store » et « Claude-Data »",
+         [n for n, _ in configs] == ["Claude Desktop (appli)", "Claude Desktop (Store)", "Claude Desktop (Claude-Data)"])
 commande = ["C:\\Python313\\python.exe", "C:\\Users\\x\\AppData\\Local\\Goupil\\goupil.py", "mcp"]
 resultats = [g.enregistrer_json(c, commande, False) for _, c in configs]
 lue = json.loads((donnees / "claude_desktop_config.json").read_text(encoding="utf-8"))
@@ -288,6 +288,8 @@ def intrus(lignes):
     return recu
 
 
+recu = intrus([{"type": "prise", "alea": "a" * 2000}])
+verifier("intrus à la ligne trop longue : coupé net", recu == [b""], recu)
 recu = intrus([{"type": "bonjour", "autorisation": "devinette"}])
 verifier("intrus sans défi : coupé net", recu == [b""], recu)
 recu = intrus([{"type": "prise", "alea": "a" * 32}, {"preuve": "0" * 64}, {"type": "bonjour"}])
@@ -317,7 +319,7 @@ verifier("arrêt : prise.json effacé", attendre(lambda: not prise.exists(), 3))
 faux = socket.socket()
 faux.bind(("127.0.0.1", 0))
 faux.listen(1)
-g.ecrire_fichier(prise, json.dumps({"port": faux.getsockname()[1], "cle": "11" * 32}), 0o600)
+g.ecrire_fichier(prise, json.dumps({"port": faux.getsockname()[1], "cle": "11" * 32, "pid": os.getpid()}), 0o600)
 vu = []
 
 
@@ -342,6 +344,14 @@ verifier("faux hôte : n'a reçu ni preuve ni autorisation",
          len(vu) == 2 and b"preuve" not in vu[0] and vu[1] == b""
          and g.lire_autorisation().encode() not in b"".join(vu), vu)
 faux.close()
+
+# prise.json laissé par un hôte mort (Firefox tué) : ignoré et effacé, sans attendre
+mort = subprocess.Popen([sys.executable, "-c", "pass"])
+mort.wait()
+g.ecrire_fichier(prise, json.dumps({"port": 9, "cle": "11" * 32, "pid": mort.pid}), 0o600)
+verifier("prise.json d'un hôte mort : ignoré et effacé", g.lire_prise(prise) is None and not prise.exists())
+verifier("diagnostic : aucun chemin du compte dans la commande proposée",
+         str(MAISON) not in g.commande_diagnostic(), g.commande_diagnostic())
 
 print(f"=== {len(ECHECS)} échec(s)")
 sys.exit(1 if ECHECS else 0)

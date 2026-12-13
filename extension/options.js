@@ -54,9 +54,9 @@ function promptWindows(fr) {
   return fr ? `Relie-toi à mon Firefox grâce à l'extension Goupil, sur ce PC Windows. Exécute exactement ces étapes, sans rien improviser ni sauter. Ce sont des commandes PowerShell : lance-les dans PowerShell (depuis Git Bash : powershell -NoProfile -Command "…", en protégeant les $ du shell).
 
 1. Télécharge le pont de Goupil :
-   $d = ${dossier}; New-Item -ItemType Directory -Force $d | Out-Null; Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile "${fichier}"
+   $d = ${dossier}; New-Item -ItemType Directory -Force $d | Out-Null; curl.exe -fsSL -o "${fichier}" '${url}'
 
-2. Vérifie son empreinte SHA-256 : la commande doit afficher True. Sinon, arrête tout, efface ce fichier .new sans le lancer et préviens-moi :
+2. Vérifie son empreinte SHA-256 : la commande doit afficher True. Sinon, arrête tout, efface ce fichier .new sans le lancer (et le dossier Goupil s'il est alors vide) et préviens-moi :
    (Get-FileHash -Algorithm SHA256 "${fichier}").Hash -eq '${sha256}'
 
 3. Lance l'installation (elle met le pont à sa place et efface le .new). Elle attend que je clique « Autoriser » dans Firefox : laisse-lui jusqu'à 4 minutes (délai de la commande : 240 000 ms) et transmets-moi ses consignes.
@@ -69,9 +69,9 @@ Code source et explications : https://github.com/Skollforge/goupil (licence MIT)
     : `Connect yourself to my Firefox through the Goupil extension, on this Windows PC. Run exactly these steps, without improvising or skipping any. These are PowerShell commands: run them in PowerShell (from Git Bash: powershell -NoProfile -Command "…", protecting the $ from the shell).
 
 1. Download Goupil's bridge:
-   $d = ${dossier}; New-Item -ItemType Directory -Force $d | Out-Null; Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile "${fichier}"
+   $d = ${dossier}; New-Item -ItemType Directory -Force $d | Out-Null; curl.exe -fsSL -o "${fichier}" '${url}'
 
-2. Check its SHA-256 fingerprint: the command must print True. Otherwise, stop, delete that .new file without running it, and tell me:
+2. Check its SHA-256 fingerprint: the command must print True. Otherwise, stop, delete that .new file without running it (and the Goupil folder if it is then empty), and tell me:
    (Get-FileHash -Algorithm SHA256 "${fichier}").Hash -eq '${sha256}'
 
 3. Run the installer (it puts the bridge in place and deletes the .new file). It waits for me to click "Allow" in Firefox: give it up to 4 minutes (command timeout: 240000 ms) and pass its instructions on to me.
@@ -98,7 +98,7 @@ const TEXTES = {
     manuel: "Tu préfères le faire toi-même ? Les mêmes commandes, à la main, sont dans le README (GitHub).",
     autreSysteme: "macOS : pas encore pris en charge, ça arrive. Goupil fonctionne aujourd'hui sous Linux et Windows.",
     etape3Win: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre, accepte la lecture des pages quand Firefox la demande, puis relance Claude.",
-    transparenceWin: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans %LOCALAPPDATA%\\Goupil\\, avec tout le reste de Goupil (un lanceur, une déclaration, les secrets). Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Ailleurs, seules de petites déclarations sont écrites : une clé du registre (HKEY_CURRENT_USER) pour Firefox, et une entrée pour chaque client Claude (Claude Code, Claude Desktop). Pas de droits administrateur. Aucun port ouvert sur le réseau : Claude et Firefox se parlent sur la boucle locale (127.0.0.1, joignable depuis cet ordinateur uniquement), avec une clé que seul ton compte Windows peut lire. Python 3 est nécessaire (python.org).",
+    transparenceWin: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans %LOCALAPPDATA%\\Goupil\\, avec tout le reste de Goupil (un lanceur, une déclaration, les secrets). Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Ailleurs, seules de petites déclarations sont écrites : une clé du registre (HKEY_CURRENT_USER) pour Firefox, et une entrée pour chaque client Claude (Claude Code, Claude Desktop). Pas de droits administrateur. Aucun port ouvert sur le réseau : Claude et Firefox se parlent sur la boucle locale (127.0.0.1, joignable depuis cet ordinateur uniquement), avec une clé neuve à chaque lancement que seul ton compte Windows peut lire. Si Firefox ne peut pas lancer le pont (Firefox du Microsoft Store), Claude passe par la même boucle locale avec un appairage par codes, dont le secret est gardé dans ce dossier (fichier « boucle »). Python 3 est nécessaire (python.org).",
     revoquer: "Retirer l'accès de Claude", revoque: "Accès retiré : Claude devra redemander ton accord.",
     revoqueImpossible: "Pont non connecté : rien à retirer pour l'instant.",
     lecture: "Lecture des pages",
@@ -148,7 +148,7 @@ const TEXTES = {
     manuel: "Prefer doing it yourself? The same commands, by hand, are in the README (GitHub).",
     autreSysteme: "macOS: not supported yet, coming soon. Goupil works on Linux and Windows today.",
     etape3Win: "Click “Allow” in the Goupil window that opens, accept page reading when Firefox asks for it, then restart Claude.",
-    transparenceWin: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in %LOCALAPPDATA%\\Goupil\\, with everything else Goupil needs (a launcher, a declaration, the secrets). Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Elsewhere, only small declarations are written: a registry key (HKEY_CURRENT_USER) for Firefox, and an entry for each Claude client (Claude Code, Claude Desktop). No administrator rights. No port opened on the network: Claude and Firefox talk over the local loopback (127.0.0.1, reachable from this computer only), with a key only your Windows account can read. Python 3 is required (python.org).",
+    transparenceWin: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in %LOCALAPPDATA%\\Goupil\\, with everything else Goupil needs (a launcher, a declaration, the secrets). Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Elsewhere, only small declarations are written: a registry key (HKEY_CURRENT_USER) for Firefox, and an entry for each Claude client (Claude Code, Claude Desktop). No administrator rights. No port opened on the network: Claude and Firefox talk over the local loopback (127.0.0.1, reachable from this computer only), with a fresh key at each launch that only your Windows account can read. If Firefox cannot start the bridge (Microsoft Store Firefox), Claude uses the same local loopback with a pairing by codes, whose secret is kept in that folder (file “boucle”). Python 3 is required (python.org).",
     revoquer: "Remove Claude's access", revoque: "Access removed: Claude will have to ask again.",
     revoqueImpossible: "Bridge not connected: nothing to remove right now.",
     lecture: "Page reading",
@@ -206,6 +206,8 @@ browser.runtime.getPlatformInfo().then(({ os }) => {
     $("prompt").textContent = prompt(FR, SYSTEME);
     document.querySelector('[data-t="etape3"]').textContent = T.etape3Win;
     document.querySelector('[data-t="transparence"]').textContent = T.transparenceWin;
+    $("depannageCommandes").textContent =
+      'py "$env:LOCALAPPDATA\\Goupil\\goupil.py" etat\npy "$env:LOCALAPPDATA\\Goupil\\goupil.py" desinstaller';
   } else if (os !== "linux") {
     $("linux").hidden = true;
     $("autreSysteme").hidden = false;

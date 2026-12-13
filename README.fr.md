@@ -195,7 +195,9 @@ parlent sur `127.0.0.1`, sur un port tiré au hasard à chaque lancement de
 Firefox, avec une clé neuve rangée dans `prise.json` : chacun prouve à l'autre
 qu'il la connaît avant tout échange. Un programme qui ne peut pas lire ce
 fichier (un autre compte Windows) ne peut ni se faire passer pour Claude, ni
-faire apparaître une fenêtre d'accord.
+faire apparaître une fenêtre d'accord. Si Firefox ne peut pas lancer le pont
+(Firefox du Microsoft Store, par exemple), Goupil passe par la boucle locale et
+ses codes d'appairage, comme sous Linux.
 
 ## Installation manuelle
 
@@ -249,6 +251,21 @@ services.goupil.enable = true;   # commande « goupil » + déclaration à Firef
 ```
 
 Puis, une fois : `claude mcp add --scope user firefox -- goupil mcp`.
+
+### Windows (PowerShell)
+
+Remplace `<sha256>` par l'empreinte affichée sous **Dépannage** dans les
+options de l'extension :
+
+```powershell
+$d = Join-Path $env:LOCALAPPDATA 'Goupil'; New-Item -ItemType Directory -Force $d | Out-Null
+curl.exe -fsSL -o "$d\goupil.py.new" https://raw.githubusercontent.com/Skollforge/goupil/v0.6.0/pont/goupil.py
+(Get-FileHash -Algorithm SHA256 "$d\goupil.py.new").Hash -eq '<sha256>'   # doit afficher True
+py -3 "$d\goupil.py.new" installer
+```
+
+Dans un PowerShell ordinaire (pas en administrateur, pas depuis une appli du
+Microsoft Store), avec le Python de python.org.
 
 ## Fonctionnement technique
 
@@ -418,14 +435,14 @@ affiche, ligne par ligne, ce qui est en place et ce qui manque.
 python3 ~/.local/share/goupil/goupil.py desinstaller
 ```
 
-Sous Windows (PowerShell) : `py "$env:LOCALAPPDATA\Goupil\goupil.py" desinstaller`
-(retire le dossier `Goupil` et la clé du registre).
-
 retire le pont, les déclarations à Firefox, l'entrée de Claude Code et
 les secrets de `~/.config/goupil/` (`autorisation`, `boucle`, et ceux des
 anciennes versions), et avec un Firefox Snap la réponse du système à « Firefox
 peut-il lancer goupil ? ». Il ne reste que l'extension, à retirer dans Firefox
 (`about:addons`).
+
+Sous Windows (PowerShell) : `py "$env:LOCALAPPDATA\Goupil\goupil.py" desinstaller`
+retire le dossier `Goupil`, la clé du registre et les entrées de Claude.
 
 ## Confidentialité
 
