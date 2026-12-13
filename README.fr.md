@@ -54,13 +54,19 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 | Firefox en Flatpak | ✅ fonctionne, par la boucle locale (appairage par code, voir plus bas) |
 | LibreWolf, Floorp, Zen, Waterfox | ⚠️ pris en charge (le pont est déclaré à chacune où Goupil est installé), pas encore testés |
 | Claude Desktop (Linux, appli ou Flatpak) | ⚠️ enregistré automatiquement (conversation et onglet Code), pas encore testé |
+| **Windows 10/11** + Claude Code ou Claude Desktop | 🧪 version 0.6 en préparation : testée par simulation, pas encore sur une vraie machine |
 | Firefox pour Android | ❌ jamais : voir ci-dessous |
 
 - Claude ne pilote Firefox **que lorsque Firefox est ouvert**.
 - **Pourquoi pas Android ?** Firefox pour Android n'a ni *native messaging*
   ni groupes d'onglets, deux briques sur lesquelles repose la sécurité de
   Goupil. Le faire marcher obligerait à ouvrir des failles : on ne le fera pas.
-- Il faut **Python 3.8 ou plus récent**, déjà présent sur toutes les
+- Windows : il faut **Python 3.8 ou plus récent** de
+  [python.org](https://www.python.org/downloads/windows/) (ou
+  `winget install 9NQ7512CXL7T` puis `py install 3`). Le Python du Microsoft
+  Store ne convient pas : il range ses écritures dans une copie privée du
+  registre, que Firefox ne voit jamais (l'installation le refuse et le dit).
+- Linux : il faut **Python 3.8 ou plus récent**, déjà présent sur toutes les
   distributions Linux grand public (Ubuntu, Fedora, Mint, Debian…).
 
 ## La suite
@@ -171,6 +177,25 @@ Code, et rien d'autre :
   pendant que Claude Code tourne).
 - `python3 ~/.local/share/goupil/goupil.py desinstaller` retire tout
   (voir [Désinstaller](#désinstaller)).
+
+### Sous Windows
+
+Tout vit dans **un seul dossier**, `%LOCALAPPDATA%\Goupil\` : `goupil.py`,
+`goupil-hote.bat` (le lanceur de Firefox, 3 lignes), `goupil.json` (la
+déclaration), les secrets (`autorisation`, `boucle`) et `prise.json` (le port
+et la clé du lancement en cours, effacé quand Firefox se ferme). En dehors :
+
+- une clé du registre, `HKEY_CURRENT_USER\Software\Mozilla\NativeMessagingHosts\goupil`,
+  qui désigne `goupil.json` (pas de droits administrateur) ;
+- une entrée `firefox` dans Claude Code (`%USERPROFILE%\.claude.json`) et dans
+  chaque Claude Desktop trouvé : `python.exe` + `goupil.py mcp`.
+
+Python n'ayant pas de « socket Unix » sous Windows, Claude et le pont se
+parlent sur `127.0.0.1`, sur un port tiré au hasard à chaque lancement de
+Firefox, avec une clé neuve rangée dans `prise.json` : chacun prouve à l'autre
+qu'il la connaît avant tout échange. Un programme qui ne peut pas lire ce
+fichier (un autre compte Windows) ne peut ni se faire passer pour Claude, ni
+faire apparaître une fenêtre d'accord.
 
 ## Installation manuelle
 
@@ -392,6 +417,9 @@ affiche, ligne par ligne, ce qui est en place et ce qui manque.
 ```bash
 python3 ~/.local/share/goupil/goupil.py desinstaller
 ```
+
+Sous Windows (PowerShell) : `py "$env:LOCALAPPDATA\Goupil\goupil.py" desinstaller`
+(retire le dossier `Goupil` et la clé du registre).
 
 retire le pont, les déclarations à Firefox, l'entrée de Claude Code et
 les secrets de `~/.config/goupil/` (`autorisation`, `boucle`, et ceux des

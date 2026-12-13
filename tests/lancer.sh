@@ -87,6 +87,9 @@ python3 "$ICI/tests/essai.py" || STATUT=1
 echo "=== Installation : variantes de Firefox, clients Claude ==="
 python3 "$ICI/tests/installation.py" || STATUT=1
 
+echo "=== Windows : simulation, et prise TCP pour de vrai ==="
+python3 "$ICI/tests/windows.py" || STATUT=1
+
 echo "=== Boucle locale (pont seul, fausse extension) ==="
 python3 "$ICI/tests/boucle.py" | sed 's/^✅/OK   /; s/^❌/ÉCHEC/' || STATUT=1
 

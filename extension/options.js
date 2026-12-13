@@ -9,7 +9,8 @@
 // --- Le prompt à donner à Claude Code -------------------------------------------
 // Des étapes fixes et vérifiables : Claude ne fait que les exécuter. Le gros
 // du travail est fait par « goupil.py installer », toujours identique.
-function prompt(fr) {
+function prompt(fr, systeme) {
+  if (systeme === "win") return promptWindows(fr);
   const { url, sha256 } = GOUPIL_PY;
   const fichier = "~/.local/share/goupil/goupil.py.new";   // provisoire tant que l'empreinte n'est pas vérifiée
   return fr ? `Relie-toi à mon Firefox grâce à l'extension Goupil, sur ce PC Linux. Exécute exactement ces étapes, sans rien improviser ni sauter :
@@ -44,6 +45,44 @@ Code source et explications : https://github.com/Skollforge/goupil (licence MIT)
 Source code and explanations: https://github.com/Skollforge/goupil (MIT license).`;
 }
 
+// Windows : commandes PowerShell (toujours présent), Python via « py » ou
+// « python ». Le Python du Microsoft Store est refusé par l'installeur lui-même.
+function promptWindows(fr) {
+  const { url, sha256 } = GOUPIL_PY;
+  const dossier = "Join-Path $env:LOCALAPPDATA 'Goupil'";
+  const fichier = "$env:LOCALAPPDATA\\Goupil\\goupil.py.new";   // provisoire tant que l'empreinte n'est pas vérifiée
+  return fr ? `Relie-toi à mon Firefox grâce à l'extension Goupil, sur ce PC Windows. Exécute exactement ces étapes, sans rien improviser ni sauter. Ce sont des commandes PowerShell : lance-les dans PowerShell (depuis Git Bash : powershell -NoProfile -Command "…", en protégeant les $ du shell).
+
+1. Télécharge le pont de Goupil :
+   $d = ${dossier}; New-Item -ItemType Directory -Force $d | Out-Null; Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile "${fichier}"
+
+2. Vérifie son empreinte SHA-256 : la commande doit afficher True. Sinon, arrête tout, efface ce fichier .new sans le lancer et préviens-moi :
+   (Get-FileHash -Algorithm SHA256 "${fichier}").Hash -eq '${sha256}'
+
+3. Lance l'installation (elle met le pont à sa place et efface le .new). Elle attend que je clique « Autoriser » dans Firefox : laisse-lui jusqu'à 4 minutes (délai de la commande : 240 000 ms) et transmets-moi ses consignes.
+   py -3 "${fichier}" installer
+   Si « py » est introuvable, essaie « python » à la place. Si Python manque, ou si la commande ouvre le Microsoft Store, dis-moi d'installer Python depuis python.org (ou : winget install 9NQ7512CXL7T, puis py install 3) et arrête-toi.
+
+4. Dis-moi ce qui s'est passé, puis demande-moi de te relancer (ou de taper /mcp) pour que les outils Firefox apparaissent.
+
+Code source et explications : https://github.com/Skollforge/goupil (licence MIT).`
+    : `Connect yourself to my Firefox through the Goupil extension, on this Windows PC. Run exactly these steps, without improvising or skipping any. These are PowerShell commands: run them in PowerShell (from Git Bash: powershell -NoProfile -Command "…", protecting the $ from the shell).
+
+1. Download Goupil's bridge:
+   $d = ${dossier}; New-Item -ItemType Directory -Force $d | Out-Null; Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile "${fichier}"
+
+2. Check its SHA-256 fingerprint: the command must print True. Otherwise, stop, delete that .new file without running it, and tell me:
+   (Get-FileHash -Algorithm SHA256 "${fichier}").Hash -eq '${sha256}'
+
+3. Run the installer (it puts the bridge in place and deletes the .new file). It waits for me to click "Allow" in Firefox: give it up to 4 minutes (command timeout: 240000 ms) and pass its instructions on to me.
+   py -3 "${fichier}" installer
+   If "py" is not found, try "python" instead. If Python is missing, or if the command opens the Microsoft Store, ask me to install Python from python.org (or: winget install 9NQ7512CXL7T, then py install 3) and stop.
+
+4. Tell me what happened, then ask me to restart you (or type /mcp) so the Firefox tools show up.
+
+Source code and explanations: https://github.com/Skollforge/goupil (MIT license).`;
+}
+
 // --- Traductions (français si Firefox est en français, anglais sinon) -------
 const TEXTES = {
   fr: {
@@ -57,7 +96,9 @@ const TEXTES = {
     copier: "Copier le prompt", copie: "Copié ✔ — colle-le dans Claude.",
     voirPrompt: "Voir le prompt avant de le copier",
     manuel: "Tu préfères le faire toi-même ? Les mêmes commandes, à la main, sont dans le README (GitHub).",
-    autreSysteme: "Windows et macOS : pas encore pris en charge, ça arrive. Goupil fonctionne aujourd'hui sous Linux.",
+    autreSysteme: "macOS : pas encore pris en charge, ça arrive. Goupil fonctionne aujourd'hui sous Linux et Windows.",
+    etape3Win: "Clique « Autoriser » dans la fenêtre Goupil qui s'ouvre, accepte la lecture des pages quand Firefox la demande, puis relance Claude.",
+    transparenceWin: "Ce que ça installe : Claude Code télécharge goupil.py, un petit programme Python open source (licence MIT), depuis la page GitHub de Goupil, et le range dans %LOCALAPPDATA%\\Goupil\\, avec tout le reste de Goupil (un lanceur, une déclaration, les secrets). Son empreinte est gravée dans cette extension, signée par Mozilla : Claude Code la vérifie avant de lancer quoi que ce soit, et un fichier modifié est refusé. Ailleurs, seules de petites déclarations sont écrites : une clé du registre (HKEY_CURRENT_USER) pour Firefox, et une entrée pour chaque client Claude (Claude Code, Claude Desktop). Pas de droits administrateur. Aucun port ouvert sur le réseau : Claude et Firefox se parlent sur la boucle locale (127.0.0.1, joignable depuis cet ordinateur uniquement), avec une clé que seul ton compte Windows peut lire. Python 3 est nécessaire (python.org).",
     revoquer: "Retirer l'accès de Claude", revoque: "Accès retiré : Claude devra redemander ton accord.",
     revoqueImpossible: "Pont non connecté : rien à retirer pour l'instant.",
     lecture: "Lecture des pages",
@@ -105,7 +146,9 @@ const TEXTES = {
     copier: "Copy the prompt", copie: "Copied ✔ — paste it into Claude.",
     voirPrompt: "See the prompt before copying it",
     manuel: "Prefer doing it yourself? The same commands, by hand, are in the README (GitHub).",
-    autreSysteme: "Windows and macOS: not supported yet, coming soon. Goupil works on Linux today.",
+    autreSysteme: "macOS: not supported yet, coming soon. Goupil works on Linux and Windows today.",
+    etape3Win: "Click “Allow” in the Goupil window that opens, accept page reading when Firefox asks for it, then restart Claude.",
+    transparenceWin: "What this installs: Claude Code downloads goupil.py, a small open source Python program (MIT license), from Goupil's GitHub page, and puts it in %LOCALAPPDATA%\\Goupil\\, with everything else Goupil needs (a launcher, a declaration, the secrets). Its fingerprint is built into this extension, which is signed by Mozilla: Claude Code checks it before running anything, and a modified file is refused. Elsewhere, only small declarations are written: a registry key (HKEY_CURRENT_USER) for Firefox, and an entry for each Claude client (Claude Code, Claude Desktop). No administrator rights. No port opened on the network: Claude and Firefox talk over the local loopback (127.0.0.1, reachable from this computer only), with a key only your Windows account can read. Python 3 is required (python.org).",
     revoquer: "Remove Claude's access", revoque: "Access removed: Claude will have to ask again.",
     revoqueImpossible: "Bridge not connected: nothing to remove right now.",
     lecture: "Page reading",
@@ -152,12 +195,18 @@ const $ = (id) => document.getElementById(id);
 const version = browser.runtime.getManifest().version;
 $("version").textContent = "v" + version;
 $("version2").textContent = version;
-$("prompt").textContent = prompt(FR);
+let SYSTEME = "linux";
+$("prompt").textContent = prompt(FR, SYSTEME);
 $("empreinte").textContent = T.empreinte.replace("{v}", GOUPIL_PY.version).replace("{s}", GOUPIL_PY.sha256);
 
-// Windows / macOS : pas encore
+// Linux et Windows ; macOS : pas encore
 browser.runtime.getPlatformInfo().then(({ os }) => {
-  if (os !== "linux") {
+  SYSTEME = os;
+  if (os === "win") {
+    $("prompt").textContent = prompt(FR, SYSTEME);
+    document.querySelector('[data-t="etape3"]').textContent = T.etape3Win;
+    document.querySelector('[data-t="transparence"]').textContent = T.transparenceWin;
+  } else if (os !== "linux") {
     $("linux").hidden = true;
     $("autreSysteme").hidden = false;
   }
@@ -199,7 +248,7 @@ async function charger() {
 
 // --- Connexion -------------------------------------------------------------------
 $("copier").addEventListener("click", async () => {
-  await navigator.clipboard.writeText(prompt(FR));
+  await navigator.clipboard.writeText(prompt(FR, SYSTEME));
   $("copie").textContent = T.copie;
   // Firefox réessaie aussitôt de lancer le pont (au lieu d'attendre 10 s)
   browser.runtime.sendMessage({ type: "reessayer" });

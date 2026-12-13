@@ -9,11 +9,14 @@
 #    hôte         Firefox le lance lui-même (« native messaging ») quand
 #                 l'extension démarre, et l'arrête quand Firefox se ferme.
 #                 Il parle à l'extension par son entrée et sa sortie
-#                 standard, et ouvre une prise privée (socket Unix) pour
-#                 Claude.
+#                 standard, et ouvre une prise privée pour Claude : socket
+#                 Unix (Linux), ou 127.0.0.1 + clé du fichier privé
+#                 prise.json (Windows, qui n'a pas de socket Unix en Python).
 #    mcp          Claude Code le lance (serveur MCP « stdio ») : il reçoit
 #                 les demandes de Claude et les relaie à l'hôte par la prise.
-#    installer    se copie dans ~/.local/share/goupil/, se déclare à Firefox,
+#    installer    se copie dans ~/.local/share/goupil/ (Windows :
+#                 %LOCALAPPDATA%\Goupil\), se déclare à Firefox (Windows : clé
+#                 du registre HKCU),
 #                 s'enregistre dans Claude Code, puis demande ton accord
 #                 dans Firefox (bouton « Autoriser »).
 #    etat         diagnostic : qu'est-ce qui est en place, qu'est-ce qui manque ?
@@ -74,7 +77,12 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
+
+WINDOWS = sys.platform == "win32"
+# Prise hôte ↔ mcp en TCP (127.0.0.1 + clé) : obligatoire sous Windows (pas de
+# socket Unix dans Python), forçable sous Linux pour les tests seulement
+PRISE_TCP = WINDOWS or bool(os.environ.get("GOUPIL_PRISE_TCP"))
 
 NOM_HOTE = "goupil"                       # nom de l'hôte natif pour Firefox
 ID_EXTENSION = "goupil@skollforge.github.io"
@@ -131,26 +139,46 @@ def dossier_xdg(variable: str, defaut: str) -> Path:
     return Path(valeur) if valeur and os.path.isabs(valeur) else Path.home() / defaut
 
 
+def dossier_windows() -> Path:
+    """Sous Windows, TOUT Goupil vit ici : pont, lanceur, manifeste, secrets.
+    %LOCALAPPDATA% n'est lisible que par ton compte (et les administrateurs)."""
+    base = os.environ.get("LOCALAPPDATA")
+    return (Path(base) if base and os.path.isabs(base) else Path.home() / "AppData" / "Local") / "Goupil"
+
+
 def dossier_installation() -> Path:
+    if WINDOWS:
+        return dossier_windows()
     return dossier_xdg("XDG_DATA_HOME", ".local/share") / "goupil"
 
 
 def fichier_autorisation() -> Path:
+    if WINDOWS:
+        return dossier_windows() / "autorisation"
     return dossier_xdg("XDG_CONFIG_HOME", ".config") / "goupil" / "autorisation"
 
 
 def chemin_prise() -> Path:
-    """La prise privée entre l'hôte et Claude. $XDG_RUNTIME_DIR est un
-    dossier en mémoire, propre à ton compte, vidé à la déconnexion."""
+    """La prise privée entre l'hôte et Claude. Linux : socket Unix dans
+    $XDG_RUNTIME_DIR, dossier en mémoire propre à ton compte, vidé à la
+    déconnexion. Windows (et tests en TCP) : un fichier « prise.json »
+    (port + clé du lancement en cours) dans un dossier privé."""
+    nom = "prise.json" if PRISE_TCP else "pont.sock"
+    if WINDOWS:
+        return dossier_windows() / nom
     base = os.environ.get("XDG_RUNTIME_DIR")
     if base and os.path.isdir(base):
-        return Path(base) / "goupil" / "pont.sock"
-    return Path(f"/tmp/goupil-{os.getuid()}") / "pont.sock"
+        return Path(base) / "goupil" / nom
+    return Path(f"/tmp/goupil-{os.getuid()}") / nom
 
 
 def dossier_prive(dossier: Path) -> None:
     """Crée le dossier en 700 et vérifie qu'il est bien à nous (et pas un
-    lien posé par quelqu'un d'autre, cas du repli dans /tmp)."""
+    lien posé par quelqu'un d'autre, cas du repli dans /tmp). Windows : le
+    dossier hérite des droits de %LOCALAPPDATA% (ton compte seulement)."""
+    if WINDOWS:
+        dossier.mkdir(parents=True, exist_ok=True)
+        return
     dossier.mkdir(mode=0o700, parents=True, exist_ok=True)
     infos = os.lstat(dossier)
     if not stat.S_ISDIR(infos.st_mode) or infos.st_uid != os.getuid():
@@ -167,10 +195,33 @@ def dossiers_hotes_firefox() -> list[Path]:
       xdg-native-messaging-proxy. Créé même si ~/.mozilla n'existe pas.
     - ~/.config/mozilla/native-messaging-hosts : lu en priorité à partir de
       Firefox 164 (rangement XDG) ; sans effet avant.
+    Windows : une clé du registre (chaîne), pas un dossier.
     """
+    if WINDOWS:
+        return [CLE_REGISTRE]
     return [
         Path.home() / ".mozilla" / "native-messaging-hosts",
         dossier_xdg("XDG_CONFIG_HOME", ".config") / "mozilla" / "native-messaging-hosts",
+    ]
+
+
+CLE_REGISTRE = "Software\\Mozilla\\NativeMessagingHosts\\" + NOM_HOTE   # HKEY_CURRENT_USER
+
+
+def variantes_windows() -> list[dict]:
+    """Windows : profils dans %APPDATA% ; toutes ces variantes lisent la même
+    clé de registre (LibreWolf compris, vérifié le 13/12/2026). Le Firefox du
+    Microsoft Store a ses profils dans un dossier virtualisé."""
+    appdata = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    store = sorted((local / "Packages").glob("Mozilla.Firefox_*/LocalCache/Roaming/Mozilla/Firefox/Profiles"))
+    return [
+        {"nom": "Firefox", "profils": [appdata / "Mozilla/Firefox/Profiles"], "hotes": [CLE_REGISTRE]},
+        {"nom": "Firefox (Microsoft Store)", "profils": store, "hotes": [CLE_REGISTRE]},
+        {"nom": "LibreWolf", "profils": [appdata / "librewolf/Profiles"], "hotes": [CLE_REGISTRE]},
+        {"nom": "Floorp", "profils": [appdata / "Floorp/Profiles"], "hotes": [CLE_REGISTRE]},
+        {"nom": "Zen", "profils": [appdata / "zen/Profiles"], "hotes": [CLE_REGISTRE]},
+        {"nom": "Waterfox", "profils": [appdata / "Waterfox/Profiles"], "hotes": [CLE_REGISTRE]},
     ]
 
 
@@ -179,6 +230,8 @@ def variantes() -> list[dict]:
     cherchent les hôtes natifs, et si elles sont enfermées (Flatpak : elles
     ne lancent le pont qu'avec xdg-native-messaging-proxy, réglé à la main ;
     sinon, boucle locale). Sources vérifiées le 11/12/2026 (code de chacune)."""
+    if WINDOWS:
+        return variantes_windows()
     m, c, app = Path.home(), dossier_xdg("XDG_CONFIG_HOME", ".config"), Path.home() / ".var" / "app"
     firefox = dossiers_hotes_firefox()
     return [
@@ -262,12 +315,79 @@ def tous_dossiers_hotes() -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
+#  Déclaration du pont à Firefox : un manifeste dans un dossier (Linux), ou
+#  une clé du registre qui pointe vers le manifeste (Windows)
+# ---------------------------------------------------------------------------
+def module_registre() -> Any:
+    import winreg   # Windows seulement (remplaçable dans les tests)
+    return winreg
+
+
+def manifeste_windows() -> Path:
+    return dossier_windows() / f"{NOM_HOTE}.json"
+
+
+def valeur_registre(cle: str) -> Optional[str]:
+    reg = module_registre()
+    try:
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, cle) as k:
+            valeur = reg.QueryValueEx(k, "")[0]
+    except OSError:
+        return None
+    return valeur if isinstance(valeur, str) else None
+
+
+def est_notre_manifeste(valeur: Optional[str]) -> bool:
+    return bool(valeur) and str(valeur).replace("/", "\\").lower().endswith(f"\\goupil\\{NOM_HOTE}.json")
+
+
+def declarer(hote: Any, manifeste: str) -> str:
+    """Déclare le pont à Firefox là où « hote » l'indique (dossier ou clé du
+    registre). Renvoie ce qu'il faut afficher."""
+    if isinstance(hote, str):
+        actuelle = valeur_registre(hote)
+        if actuelle and not est_notre_manifeste(actuelle):
+            raise ErreurPilote(f"la clé HKCU\\{hote} désigne déjà un AUTRE programme : je n'y touche pas")
+        ecrire_fichier(manifeste_windows(), manifeste, 0o644)
+        reg = module_registre()
+        with reg.CreateKeyEx(reg.HKEY_CURRENT_USER, hote, 0, reg.KEY_WRITE) as k:
+            reg.SetValueEx(k, "", 0, reg.REG_SZ, str(manifeste_windows()))
+        return f"registre HKCU\\{hote}"
+    ecrire_fichier(hote / f"{NOM_HOTE}.json", manifeste, 0o644)
+    return court(hote / f"{NOM_HOTE}.json")
+
+
+def est_declare(hote: Any) -> bool:
+    if isinstance(hote, str):
+        return est_notre_manifeste(valeur_registre(hote)) and manifeste_windows().is_file()
+    return (hote / f"{NOM_HOTE}.json").exists()
+
+
+def retirer_declaration(hote: Any) -> None:
+    if isinstance(hote, str):
+        if est_notre_manifeste(valeur_registre(hote)):   # jamais la clé d'un autre programme
+            reg = module_registre()
+            try:
+                reg.DeleteKey(reg.HKEY_CURRENT_USER, hote)
+                dire(f"🗑️  Retiré : registre HKCU\\{hote}")
+            except OSError as e:
+                dire(f"⚠️  Clé HKCU\\{hote} pas retirée : {e}")
+        return
+    for nom in (f"{NOM_HOTE}.json", f"{NOM_HOTE}.json.tmp"):
+        if (hote / nom).exists():
+            (hote / nom).unlink()
+            dire(f"🗑️  Retiré : {court(hote / nom)}")
+    retirer_dossier_vide(hote)
+    retirer_dossier_vide(hote.parent)   # ~/.mozilla ou ~/.config/mozilla, s'ils sont vides
+
+
+# ---------------------------------------------------------------------------
 #  Autorisation : un secret créé par l'hôte quand tu cliques « Autoriser »
 #  dans Firefox. Sans lui, l'hôte demande ton accord avant de servir Claude.
 # ---------------------------------------------------------------------------
 def lire_autorisation() -> Optional[str]:
     try:
-        valeur = fichier_autorisation().read_text().strip()
+        valeur = fichier_autorisation().read_text(encoding="utf-8").strip()
         return valeur or None
     except OSError:
         return None
@@ -284,7 +404,7 @@ def creer_autorisation() -> str:
         pass
     # O_EXCL : jamais de fichier existant réutilisé ; 600 : lisible par toi seul
     fd = os.open(provisoire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(valeur + "\n")
     os.replace(provisoire, chemin)
     return valeur
@@ -306,12 +426,14 @@ def revoquer_autorisation() -> None:
 #  appairage.
 # ---------------------------------------------------------------------------
 def fichier_cle_boucle() -> Path:
+    if WINDOWS:
+        return dossier_windows() / "boucle"
     return Path.home() / ".config" / "goupil" / "boucle"
 
 
 def lire_cle_boucle() -> Optional[bytes]:
     try:
-        valeur = bytes.fromhex(fichier_cle_boucle().read_text().strip())
+        valeur = bytes.fromhex(fichier_cle_boucle().read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return None
     return valeur if len(valeur) == 32 else None
@@ -842,6 +964,7 @@ class Hote:
         self.compteur = itertools.count(1)
         self.attentes: dict[int, asyncio.Future] = {}
         self.demande: Optional[asyncio.Future] = None   # accord en attente
+        self.cle_prise: Optional[bytes] = None           # prise TCP : clé de ce lancement
 
     def vers_extension(self, message: dict) -> None:
         donnees = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
@@ -920,8 +1043,13 @@ class Hote:
                 await ecrivain.drain()
 
         try:
-            # 0. Seul un programme de ton compte est servi (vérifié par le noyau)
-            if uid_du_pair(ecrivain.get_extra_info("socket")) != os.getuid():
+            # 0. Seul un programme de ton compte est servi : vérifié par le
+            #    noyau (socket Unix), ou par la clé du fichier privé (TCP),
+            #    AVANT tout le reste : sans elle, aucune fenêtre d'accord
+            if PRISE_TCP:
+                if not await self.reconnaitre(lecteur, repondre):
+                    return
+            elif uid_du_pair(ecrivain.get_extra_info("socket")) != os.getuid():
                 return
             # 1. Présentation : Claude montre son autorisation, ou on demande ton accord
             bonjour = json.loads(await asyncio.wait_for(lecteur.readline(), 10))
@@ -944,6 +1072,27 @@ class Hote:
             pass
         finally:
             ecrivain.close()
+
+    async def reconnaitre(self, lecteur: asyncio.StreamReader, repondre: Any) -> bool:
+        """Prise TCP : défi-réponse sur la clé de ce lancement (rangée dans
+        prise.json, que seul ton compte peut lire). Chacun prouve qu'il la
+        connaît, sans jamais l'envoyer."""
+        cle = self.cle_prise
+        if cle is None:
+            return False
+        try:
+            bonjour = json.loads(await asyncio.wait_for(lecteur.readline(), 5))
+            alea = str(bonjour.get("alea", ""))[:64]
+            if bonjour.get("type") != "prise" or len(alea) < 32:
+                return False
+            alea_hote = secrets.token_hex(16)
+            await repondre({"type": "defi", "alea": alea_hote,
+                            "preuve": preuve(cle, "hote>claude", alea, alea_hote)})
+            reponse = json.loads(await asyncio.wait_for(lecteur.readline(), 5))
+            return isinstance(reponse, dict) and preuve_valide(
+                cle, reponse.get("preuve"), "claude>hote", alea, alea_hote)
+        except (asyncio.TimeoutError, ValueError, AttributeError, TypeError):
+            return False
 
     async def servir_demandes(self, lecteur: asyncio.StreamReader, repondre: Any,
                               autre: Any = None) -> None:
@@ -989,22 +1138,111 @@ def uid_du_pair(s: socket.socket) -> int:
     return struct.unpack("3i", brut)[1]   # (pid, uid, gid)
 
 
-def prise_occupee(chemin: Path) -> bool:
-    """Un autre hôte (un autre Firefox, un autre profil) répond-il déjà ?"""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(2)
+def lire_prise(chemin: Path) -> Optional[tuple[int, bytes]]:
+    """Prise TCP : (port, clé) du lancement en cours, d'après prise.json."""
+    try:
+        donnees = json.loads(chemin.read_text(encoding="utf-8"))
+        port, cle = int(donnees["port"]), bytes.fromhex(donnees["cle"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (port, cle) if 0 < port < 65536 and len(cle) == 32 else None
+
+
+def connecter_prise(chemin: Path, delai: float) -> socket.socket:
+    """Se branche sur la prise de l'hôte et vérifie qui tient l'autre bout :
+    le noyau (socket Unix) ou la preuve de la clé (TCP). OSError si
+    personne n'écoute ; ErreurPilote si l'autre bout n'est pas notre hôte."""
+    if not PRISE_TCP:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(delai)
         try:
             s.connect(str(chemin))
-            return True
         except OSError:
-            return False
+            s.close()
+            raise
+        if uid_du_pair(s) != os.getuid():   # l'autre bout tourne sous ton compte
+            s.close()
+            raise ErreurPilote("Refus par prudence : la prise de Goupil est tenue par un autre compte.")
+        return s
+    prise = lire_prise(chemin)
+    if prise is None:
+        raise ConnectionRefusedError("pas de prise.json")
+    port, cle = prise
+    s = socket.create_connection(("127.0.0.1", port), timeout=min(delai, 5))
+    try:
+        fichier = s.makefile("rwb")
+        alea = secrets.token_hex(16)
+        envoyer_ligne(fichier, {"type": "prise", "alea": alea})
+        defi = lire_ligne(fichier)
+        alea_hote = str(defi.get("alea", ""))
+        if defi.get("type") != "defi" or not preuve_valide(cle, defi.get("preuve"), "hote>claude", alea, alea_hote):
+            # Un programme a repris le port d'un hôte arrêté : on ne lui dit rien
+            raise ConnectionRefusedError("pas notre hôte")
+        envoyer_ligne(fichier, {"preuve": preuve(cle, "claude>hote", alea, alea_hote)})
+        fichier.close()   # la prise elle-même reste ouverte
+    except BaseException:
+        s.close()
+        raise
+    s.settimeout(delai)
+    return s
+
+
+def prise_occupee(chemin: Path) -> bool:
+    """Un autre hôte (un autre Firefox, un autre profil) répond-il déjà ?"""
+    try:
+        connecter_prise(chemin, 2).close()
+        return True
+    except (OSError, ErreurPilote):
+        return False
+
+
+def lire_stdin_en_fil(lecteur: asyncio.StreamReader, boucle: asyncio.AbstractEventLoop) -> None:
+    """Windows : asyncio ne sait pas lire le tuyau anonyme que Firefox
+    branche sur l'entrée standard. Un fil le lit et passe les octets à la
+    boucle d'événements."""
+    def lire() -> None:
+        while True:
+            try:
+                morceau = os.read(0, 65536)
+            except OSError:
+                morceau = b""
+            if not morceau:
+                boucle.call_soon_threadsafe(lecteur.feed_eof)
+                return
+            boucle.call_soon_threadsafe(lecteur.feed_data, morceau)
+    threading.Thread(target=lire, daemon=True, name="goupil-stdin").start()
+
+
+def prise_ecoute(port: int = 0) -> socket.socket:
+    """Une prise d'écoute sur 127.0.0.1 (jamais 0.0.0.0). Sous Windows,
+    SO_REUSEADDR laisserait un autre programme prendre le MÊME port en
+    même temps : on exige au contraire l'usage exclusif."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if WINDOWS:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # redémarrage rapide ; pas de partage
+        s.bind(("127.0.0.1", port))
+        s.listen(16)
+    except OSError:
+        s.close()
+        raise
+    return s
 
 
 async def role_hote() -> None:
     hote = Hote()
     boucle = asyncio.get_running_loop()
+    if WINDOWS:   # tuyaux de Firefox en binaire : jamais de \r\n glissé dans un message
+        import msvcrt
+        for fd in (0, 1):
+            msvcrt.setmode(fd, os.O_BINARY)
     lecteur = asyncio.StreamReader(limit=2**26)
-    await boucle.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(lecteur), sys.stdin.buffer)
+    if PRISE_TCP:   # Windows (et tests) : lecture par un fil
+        lire_stdin_en_fil(lecteur, boucle)
+    else:
+        await boucle.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(lecteur), sys.stdin.buffer)
 
     prise = chemin_prise()
     dossier_prive(prise.parent)
@@ -1024,6 +1262,9 @@ async def role_hote() -> None:
         for tache in taches:
             tache.cancel()
         return
+    if PRISE_TCP:
+        await servir_prise_tcp(hote, lecteur, prise)
+        return
     try:
         prise.unlink()   # reste d'un Firefox arrêté brutalement
     except FileNotFoundError:
@@ -1040,6 +1281,27 @@ async def role_hote() -> None:
             if os.stat(prise).st_ino == inode:   # on n'efface que NOTRE prise
                 prise.unlink()
         except FileNotFoundError:
+            pass
+
+
+async def servir_prise_tcp(hote: Hote, lecteur: asyncio.StreamReader, prise: Path) -> None:
+    """Prise TCP : un port libre au hasard sur 127.0.0.1, une clé neuve à
+    chaque lancement ; les deux sont rangés dans prise.json (privé), que
+    « goupil.py mcp » lit pour se présenter."""
+    hote.cle_prise = secrets.token_bytes(32)
+    ecoute = prise_ecoute(0)
+    contenu = json.dumps({"port": ecoute.getsockname()[1], "cle": hote.cle_prise.hex()}) + "\n"
+    serveur = await asyncio.start_server(hote.servir_claude, sock=ecoute, limit=TAILLE_MAX_VERS_FIREFOX * 2)
+    ecrire_fichier(prise, contenu, 0o600)
+    hote.vers_extension({"type": "bonjour", "version": VERSION, "occupe": False})
+    try:
+        await hote.ecouter_extension(lecteur)
+    finally:
+        serveur.close()
+        try:
+            if prise.read_text(encoding="utf-8") == contenu:   # on n'efface que NOTRE prise
+                prise.unlink()
+        except OSError:
             pass
 
 
@@ -1281,13 +1543,9 @@ class Porte(Hote):
 def ouvrir_porte(port: int) -> bool:
     """Tient la porte sur ce port, dans un fil à part du « goupil.py mcp »
     courant. False si le port est déjà pris (par un autre Claude, en général)."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # redémarrage rapide ; pas de partage du port
     try:
-        s.bind(("127.0.0.1", port))   # la boucle locale, jamais 0.0.0.0
-        s.listen(16)
+        s = prise_ecoute(port)   # la boucle locale, jamais 0.0.0.0
     except OSError:
-        s.close()
         return False
 
     async def principal() -> None:
@@ -1310,21 +1568,24 @@ class FirefoxAbsent(ErreurPilote):
 
 def commande_diagnostic() -> str:
     script = dossier_installation() / "goupil.py"
+    if WINDOWS:
+        return en_ligne([interpreteur(), str(script), "etat"])
     return f"python3 {script} etat" if script.exists() else "goupil etat"
+
+
+def en_ligne(commande: list[str]) -> str:
+    """Une commande à afficher (ou à recopier) dans le terminal du système."""
+    return subprocess.list2cmdline(commande) if WINDOWS else " ".join(shlex.quote(m) for m in commande)
 
 
 def hote_joignable() -> bool:
     """La prise du trajet direct répond-elle ? (Sans se présenter : aucune
     demande d'accord n'est déclenchée.)"""
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(1)
     try:
-        s.connect(str(chemin_prise()))
+        connecter_prise(chemin_prise(), 1).close()
         return True
-    except OSError:
+    except (OSError, ErreurPilote):
         return False
-    finally:
-        s.close()
 
 
 def joindre_hote(delai: float) -> tuple[socket.socket, Any, dict]:
@@ -1334,7 +1595,7 @@ def joindre_hote(delai: float) -> tuple[socket.socket, Any, dict]:
     # autres (sinon, en repli dans /tmp, un autre compte pourrait y avoir
     # posé une fausse prise)
     try:
-        infos = os.lstat(chemin.parent)
+        infos = None if WINDOWS else os.lstat(chemin.parent)
     except OSError:
         infos = None
     if infos is not None:
@@ -1342,20 +1603,13 @@ def joindre_hote(delai: float) -> tuple[socket.socket, Any, dict]:
         prive = prive and not infos.st_mode & 0o077
     if infos is not None and not prive:
         raise ErreurPilote(f"Refus par prudence : {chemin.parent} n'est pas un dossier privé à toi.")
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(delai)
     try:
-        s.connect(str(chemin))
+        s = connecter_prise(chemin, delai)   # et l'autre bout est bien notre hôte
     except OSError:
-        s.close()
         raise FirefoxAbsent(
             "Firefox n'est pas joignable : est-il ouvert ? L'extension Goupil est-elle "
             f"installée et pas en pause (badge II) ? Diagnostic : {commande_diagnostic()}"
         )
-    # Et l'autre bout doit tourner sous ton compte (vérifié par le noyau)
-    if uid_du_pair(s) != os.getuid():
-        s.close()
-        raise ErreurPilote("Refus par prudence : la prise de Goupil est tenue par un autre compte.")
     fichier = s.makefile("rwb")
     fichier.write(json.dumps({"type": "bonjour", "autorisation": lire_autorisation()}).encode() + b"\n")
     fichier.flush()
@@ -1690,6 +1944,10 @@ def en_contenu(resultat: Any) -> list[dict]:
 
 
 def role_mcp() -> None:
+    # Le protocole est en UTF-8, un message par ligne terminée par \n, quel
+    # que soit le système (Windows : cp1252 et \r\n sinon)
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     verrou = threading.Lock()
 
     def repondre(message: dict) -> None:
@@ -1802,17 +2060,18 @@ def trouver_claude() -> Optional[str]:
     """La commande « claude » de Claude Code : celle du système d'abord, sinon
     celle qu'embarque Claude Desktop installé (onglet Code), la plus récente. Elle
     écrit dans ~/.claude.json, que lisent la CLI ET l'onglet Code."""
+    exe = ".exe" if WINDOWS else ""
     candidats = [shutil.which("claude"),
-                 str(Path.home() / ".local" / "bin" / "claude"),
-                 str(Path.home() / ".claude" / "local" / "claude")]
+                 str(Path.home() / ".local" / "bin" / f"claude{exe}"),
+                 str(Path.home() / ".claude" / "local" / f"claude{exe}")]
     for c in candidats:
-        if c and os.path.isabs(c) and os.access(c, os.X_OK):
+        if c and os.path.isabs(c) and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
     # La CLI embarquée par Claude Desktop installé SUR LE SYSTÈME seulement :
     # jamais un programme rangé sous ~/.var/app, qu'un bac à sable peut écrire
     embarquees = []
     for base in dossiers_claude_desktop(flatpak=False):
-        for c in (base / "claude-code").glob("*/*/claude"):
+        for c in (base / "claude-code").glob("*/*/claude.exe" if WINDOWS else "*/*/claude"):
             if os.access(c, os.X_OK):
                 embarquees.append((version_de(c.parent.parent), str(c)))
     return max(embarquees)[1] if embarquees else None
@@ -1839,7 +2098,7 @@ def entree_claude(claude: str) -> Optional[bool]:
     ligne = arguments.group(1) if arguments else ""
     # Les arguments sont affichés séparés par des espaces : un chemin à espace
     # (ancienne forme « python3 …/goupil/goupil.py mcp ») se lit sur la ligne entière
-    premier = re.search(r"^(.*/goupil/goupil\.py)(\s|$)", ligne)
+    premier = re.search(r"^(.*[/\\][Gg]oupil[/\\]goupil\.py)(\s|$)", ligne)
     return est_goupil({"command": commande.group(1) if commande else "",
                        "args": [premier.group(1)] if premier else ligne.split()})
 
@@ -1869,6 +2128,8 @@ def claude_desktop_installe() -> bool:
     intégrée) ? Son programme dans le PATH, ou son raccourci de menu. Sans
     ça, ~/.config/Claude n'est que le reste d'une ancienne installation
     (passée au Flatpak, par exemple) : on n'y touche pas."""
+    if WINDOWS:
+        return True   # sous Windows, ses dossiers ne servent qu'à lui (voir dossiers_claude_desktop)
     if shutil.which("claude-desktop"):
         return True
     dossiers = [dossier_xdg("XDG_DATA_HOME", ".local/share")]
@@ -1907,7 +2168,9 @@ def dossiers_claude_desktop(flatpak: bool = True) -> list[Path]:
     Desktop a déjà tourné (config.json présent) et, hors Flatpak, seulement
     si l'appli est encore installée."""
     bases = []
-    if claude_desktop_installe():
+    if WINDOWS:
+        bases += dossiers_claude_desktop_windows()
+    elif claude_desktop_installe():
         bases += [dossier_xdg("XDG_CONFIG_HOME", ".config") / "Claude", Path.home() / ".config" / "Claude"]
     if flatpak:
         app = Path.home() / ".var" / "app"
@@ -1919,17 +2182,39 @@ def dossiers_claude_desktop(flatpak: bool = True) -> list[Path]:
             infos = b.stat()
         except OSError:
             continue
-        if (infos.st_dev, infos.st_ino) in vus or not (b / "config.json").is_file():
+        a_tourne = (b / "config.json").is_file() or (WINDOWS and (b / "claude_desktop_config.json").is_file())
+        if (infos.st_dev, infos.st_ino) in vus or not a_tourne:
             continue
         vus.add((infos.st_dev, infos.st_ino))
         trouves.append(b)
     return trouves
 
 
+def dossiers_claude_desktop_windows() -> list[Path]:
+    """Claude Desktop sous Windows range sa config selon sa version :
+    installeur classique (%APPDATA%\\Claude), paquet du Store (dossier
+    virtualisé sous Packages), ou Claude-Data (versions récentes). On les
+    prend tous : seuls ceux où Claude Desktop a déjà tourné seront gardés."""
+    bases = []
+    appdata, local = os.environ.get("APPDATA"), os.environ.get("LOCALAPPDATA")
+    if appdata and os.path.isabs(appdata):
+        bases.append(Path(appdata) / "Claude")
+    if local and os.path.isabs(local):
+        for motif in ("Claude_*", "AnthropicPBC.Claude_*"):
+            bases += sorted((Path(local) / "Packages").glob(f"{motif}/LocalCache/Roaming/Claude"))
+        bases += sorted(d for d in (Path(local) / "Claude-Data").glob("*") if d.is_dir())
+    return bases
+
+
 def configs_mcp() -> list[tuple[str, Path]]:
     """Les fichiers de configuration MCP à tenir à jour : (nom affiché, chemin)."""
-    configs = [(f"Claude Desktop ({b.parent.parent.name if '.var' in b.parts else 'appli'})",
-                b / "claude_desktop_config.json") for b in dossiers_claude_desktop()]
+    def nom(b: Path) -> str:
+        if ".var" in b.parts:
+            return b.parent.parent.name
+        if WINDOWS and ("Packages" in b.parts or "Claude-Data" in b.parts):
+            return "Store"
+        return "appli"
+    configs = [(f"Claude Desktop ({nom(b)})", b / "claude_desktop_config.json") for b in dossiers_claude_desktop()]
     return configs
 
 
@@ -1943,6 +2228,8 @@ def est_goupil(entree: Any) -> bool:
     commande = str(entree.get("command", ""))
     arguments = entree.get("args") or []
     premier = str(arguments[0]) if isinstance(arguments, list) and arguments else ""
+    if WINDOWS:   # chemins Windows : « \\ » et casse indifférente
+        commande, premier = commande.replace("\\", "/").lower(), premier.replace("\\", "/").lower()
     return (commande.endswith("/goupil/goupil-mcp") or commande == "goupil" or commande.endswith("/bin/goupil")
             or premier.endswith("/goupil/goupil.py"))
 
@@ -2029,7 +2316,43 @@ def ecrire_config(dossier_fd: int, nom: str, donnees: dict, mode: int) -> None:
         raise
 
 
+def lire_config_windows(chemin: Path) -> Optional[dict]:
+    """Windows : pas de bac à sable qui écrirait dans nos dossiers ni de
+    descripteurs de dossier ; on refuse seulement ce qui n'est pas un fichier
+    ordinaire (lien, jonction), trop gros ou illisible. {} s'il est absent."""
+    try:
+        if os.path.islink(chemin) or (chemin.exists() and not chemin.is_file()):
+            return None
+        if chemin.stat().st_size > TAILLE_MAX_CONFIG:
+            return None
+        donnees = json.loads(chemin.read_bytes().decode("utf-8-sig"))   # un BOM laissé par un éditeur passe
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(donnees, dict) or not isinstance(donnees.get("mcpServers", {}), dict):
+        return None
+    return donnees
+
+
+def ecrire_config_windows(chemin: Path, donnees: dict) -> None:
+    """Réécrit d'un coup (fichier provisoire puis remplacement), sans copie
+    de l'ancienne ; le provisoire est effacé en cas d'échec."""
+    provisoire = chemin.with_name(chemin.name + ".goupil.tmp")
+    try:
+        ecrire_fichier(provisoire, json.dumps(donnees, indent=2, ensure_ascii=False) + "\n", 0o600)
+        os.replace(provisoire, chemin)
+    except BaseException:
+        try:
+            os.unlink(provisoire)
+        except OSError:
+            pass
+        raise
+
+
 def lire_json(chemin: Path) -> Optional[dict]:
+    if WINDOWS:
+        return lire_config_windows(chemin)
     try:
         fd = ouvrir_dossier(chemin.parent)
     except OSError:
@@ -2044,22 +2367,38 @@ def enregistrer_json(chemin: Path, commande: list[str], avec_type: bool) -> str:
     """Pose l'entrée « firefox » dans une config MCP. Renvoie « ajoute »,
     « deja », « autre » (un AUTRE programme : on n'y touche pas) ou
     « illisible »."""
+    if WINDOWS:
+        try:
+            donnees = lire_config_windows(chemin)
+            if donnees is None:
+                return "illisible"
+            resultat = poser_entree(donnees, commande, avec_type)
+            if resultat == "ajoute":
+                ecrire_config_windows(chemin, donnees)
+            return resultat
+        except (OSError, ValueError):
+            return "illisible"
     try:
         dossier_fd = ouvrir_dossier(chemin.parent)
     except OSError:
         return "illisible"
     try:
-        return poser_entree(dossier_fd, chemin.name, commande, avec_type)
+        donnees, mode = lire_config(dossier_fd, chemin.name)
+        if donnees is None:
+            return "illisible"
+        resultat = poser_entree(donnees, commande, avec_type)
+        if resultat == "ajoute":
+            ecrire_config(dossier_fd, chemin.name, donnees, mode)
+        return resultat
     except (OSError, ValueError):   # ValueError : caractère invalide impossible à réécrire
         return "illisible"
     finally:
         os.close(dossier_fd)
 
 
-def poser_entree(dossier_fd: int, nom: str, commande: list[str], avec_type: bool) -> str:
-    donnees, mode = lire_config(dossier_fd, nom)
-    if donnees is None:
-        return "illisible"
+def poser_entree(donnees: dict, commande: list[str], avec_type: bool) -> str:
+    """Pose l'entrée dans la config lue (en mémoire) : « ajoute » (à
+    réécrire), « deja » ou « autre »."""
     serveurs = donnees.setdefault("mcpServers", {})
     voulue = {"type": "stdio"} if avec_type else {}
     voulue.update({"command": commande[0], "args": commande[1:]})
@@ -2069,11 +2408,20 @@ def poser_entree(dossier_fd: int, nom: str, commande: list[str], avec_type: bool
     if actuelle == voulue:
         return "deja"
     serveurs[NOM_MCP] = voulue
-    ecrire_config(dossier_fd, nom, donnees, mode)
     return "ajoute"
 
 
 def retirer_json(chemin: Path) -> bool:
+    if WINDOWS:
+        try:
+            donnees = lire_config_windows(chemin)
+            if not donnees or not est_goupil(donnees.get("mcpServers", {}).get(NOM_MCP, "")):
+                return False
+            del donnees["mcpServers"][NOM_MCP]
+            ecrire_config_windows(chemin, donnees)
+            return True
+        except (OSError, ValueError):
+            return False
     try:
         dossier_fd = ouvrir_dossier(chemin.parent)
     except OSError:
@@ -2093,7 +2441,14 @@ def retirer_json(chemin: Path) -> bool:
 
 def interpreteur() -> str:
     """Le Python du système, en chemin absolu : le pont installé ne doit pas
-    dépendre d'un environnement passager (venv, pipx, uv, nix-shell)."""
+    dépendre d'un environnement passager (venv, pipx, uv, nix-shell).
+    Windows : celui qui tourne (python.exe, jamais pythonw.exe, qui n'a pas
+    d'entrée ni de sortie standard)."""
+    if WINDOWS:
+        exe = Path(sys.executable)
+        if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").is_file():
+            exe = exe.parent / "python.exe"
+        return str(exe)
     for chemin in ("/usr/bin/python3", "/run/current-system/sw/bin/python3"):
         if os.access(chemin, os.X_OK):
             return chemin
@@ -2101,6 +2456,36 @@ def interpreteur() -> str:
     if trouve and os.path.isabs(trouve):
         return trouve
     return sys.executable
+
+
+def python_du_store(python: str) -> bool:
+    """Windows : le Python du Microsoft Store écrit dans une copie privée du
+    registre et d'AppData : Firefox ne verrait jamais la déclaration."""
+    return "windowsapps" in python.replace("/", "\\").lower().split("\\")
+
+
+def chemin_pour_bat(chemin: str) -> str:
+    """Un chemin à écrire dans un .bat. cmd.exe lit le .bat dans la page de
+    code OEM : un accent (C:\\Users\\Zoé) y serait cassé. Le début du chemin
+    est donc remplacé par %LOCALAPPDATA%, %APPDATA% ou %USERPROFILE%, que
+    cmd.exe développe lui-même ; ce qui reste doit être en ASCII."""
+    texte = chemin.replace("%", "%%")
+    for variable in ("LOCALAPPDATA", "APPDATA", "USERPROFILE"):
+        valeur = (os.environ.get(variable) or "").rstrip("\\")
+        if valeur and texte.lower().startswith(valeur.replace("%", "%%").lower() + "\\"):
+            texte = f"%{variable}%" + texte[len(valeur.replace("%", "%%")):]
+            break
+    if not texte.isascii():
+        raise ValueError(chemin)
+    return texte
+
+
+def lanceur_hote_windows(python: str) -> str:
+    """Le lanceur que Firefox exécute (le manifeste n'accepte pas
+    d'arguments) : ASCII seul, fins de ligne Windows."""
+    return ("@echo off\r\n"
+            "rem Goupil : pont lance par Firefox (native messaging)\r\n"
+            f'"{chemin_pour_bat(python)}" "%~dp0goupil.py" hote %*\r\n')
 
 
 def dans_flatpak() -> bool:
@@ -2119,20 +2504,23 @@ def systeme_joignable() -> bool:
         return False
 
 
-def ecrire_fichier(chemin: Path, contenu: str, mode: int) -> None:
-    """Écrit de façon atomique, sans jamais suivre un lien symbolique posé
-    à la place du fichier provisoire."""
+def ecrire_fichier(chemin: Path, contenu: Any, mode: int) -> None:
+    """Écrit (texte en UTF-8, ou octets tels quels) de façon atomique, sans
+    jamais suivre un lien symbolique posé à la place du fichier provisoire.
+    Les fins de ligne sont écrites telles quelles (pas de \r\n ajouté)."""
     chemin.parent.mkdir(parents=True, exist_ok=True)
     provisoire = chemin.with_name(chemin.name + ".tmp")
     try:
         os.unlink(provisoire)
     except FileNotFoundError:
         pass
-    fd = os.open(provisoire, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    drapeaux = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(provisoire, drapeaux, mode)
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write(contenu)
-            os.fchmod(f.fileno(), mode)   # au cas où l'umask aurait rogné les droits
+        with os.fdopen(fd, "wb") as f:
+            f.write(contenu if isinstance(contenu, bytes) else contenu.encode("utf-8"))
+            if not WINDOWS:
+                os.fchmod(f.fileno(), mode)   # au cas où l'umask aurait rogné les droits
         os.replace(provisoire, chemin)
     except BaseException:
         provisoire.unlink(missing_ok=True)
@@ -2196,7 +2584,7 @@ def court(chemin: Path) -> str:
     """Un chemin à afficher : « ~ » plutôt que le dossier personnel (ces
     messages finissent dans la conversation avec Claude)."""
     texte, maison = str(chemin), str(Path.home())
-    return "~" + texte[len(maison):] if texte == maison or texte.startswith(maison + "/") else texte
+    return "~" + texte[len(maison):] if texte == maison or texte.startswith(maison + os.sep) else texte
 
 
 def passer_sur_le_systeme(*arguments: str) -> None:
@@ -2220,10 +2608,10 @@ def passer_sur_le_systeme(*arguments: str) -> None:
 
 
 def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
-    if not sys.platform.startswith("linux"):
-        dire("❌ Goupil ne s'installe pour l'instant que sous Linux (Windows et macOS : bientôt).")
+    if not (sys.platform.startswith("linux") or WINDOWS):
+        dire("❌ Goupil ne s'installe pour l'instant que sous Linux et Windows (macOS : bientôt).")
         return 1
-    if os.geteuid() == 0:
+    if not WINDOWS and os.geteuid() == 0:
         dire("❌ Pas en administrateur (root) : lance l'installation sous ton compte habituel.")
         return 1
     passer_sur_le_systeme("installer", *(["--sans-claude"] if sans_claude else []),
@@ -2234,6 +2622,12 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
     lanceur = dossier / "goupil-hote"
     lanceur_claude = dossier / "goupil-mcp"
     python = interpreteur()
+    if WINDOWS and python_du_store(python):
+        dire("❌ Ce Python vient du Microsoft Store : il range ses écritures (registre, AppData) dans une")
+        dire("   copie privée, que Firefox ne verrait jamais. Installe Python depuis python.org (ou le")
+        dire("   « Python install manager » : winget install 9NQ7512CXL7T, puis py install 3), puis")
+        dire("   relance l'installation avec « py ».")
+        return 1
     if python.startswith("/nix/store/") or sys.prefix != sys.base_prefix:
         dire(f"⚠️  Python pris dans un environnement passager ({python}) : si celui-ci disparaît,")
         dire("   Firefox ne pourra plus lancer le pont (relance alors l'installation).")
@@ -2242,30 +2636,44 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
     #    et ne le lance qu'une fois l'empreinte vérifiée : on le met en place
     #    ici, puis on efface le fichier téléchargé.
     if source != script.resolve():
-        ecrire_fichier(script, source.read_text(), 0o755)
+        ecrire_fichier(script, source.read_bytes(), 0o755)   # copie à l'octet près
         if source.name == "goupil.py.new":   # le fichier vérifié par le prompt, désormais inutile
             source.unlink()
     # Lanceurs, chemins absolus et protégés pour le shell : pour Firefox, et pour Claude
-    ecrire_fichier(lanceur, f'#!/bin/sh\nexec {shlex.quote(python)} {shlex.quote(str(script))} hote "$@"\n', 0o755)
-    ecrire_fichier(lanceur_claude, lanceur_mcp(python, script), 0o755)
+    if WINDOWS:
+        lanceur = dossier / "goupil-hote.bat"
+        try:
+            ecrire_fichier(lanceur, lanceur_hote_windows(python), 0o755)
+        except ValueError:
+            dire(f"❌ Le chemin de Python contient des caractères qu'un .bat ne sait pas lire : {python}")
+            dire("   Installe Python dans un dossier au nom simple (lettres sans accents), puis relance.")
+            return 1
+        commande_claude = [python, str(script), "mcp"]   # python.exe direct : jamais de .bat pour Claude
+    else:
+        ecrire_fichier(lanceur, f'#!/bin/sh\nexec {shlex.quote(python)} {shlex.quote(str(script))} hote "$@"\n', 0o755)
+        ecrire_fichier(lanceur_claude, lanceur_mcp(python, script), 0o755)
+        commande_claude = [str(lanceur_claude)]
     dire(f"✅ Pont installé : {court(script)}")
 
     # 2. Déclaration aux Firefox : « l'extension Goupil, et elle seule, peut lancer ce programme »
     manifeste = json.dumps({
         "name": NOM_HOTE,
         "description": "Goupil : pont entre Claude et Firefox",
-        "path": str(lanceur),
+        # Windows : chemin relatif au manifeste (rangé à côté du lanceur)
+        "path": lanceur.name if WINDOWS else str(lanceur),
         "type": "stdio",
         "allowed_extensions": [ID_EXTENSION],
     }, indent=2) + "\n"
     for d in dossiers_hotes_a_declarer():
-        ecrire_fichier(d / f"{NOM_HOTE}.json", manifeste, 0o644)
-        dire(f"✅ Déclaré à Firefox : {court(d / (NOM_HOTE + '.json'))}")
+        try:
+            dire(f"✅ Déclaré à Firefox : {declarer(d, manifeste)}")
+        except ErreurPilote as e:
+            dire(f"⚠️  {e}")
     for variante in variantes_sans_trajet_direct():
         dire(f"ℹ️  {variante} : il ne peut pas lancer le pont lui-même, il passera par la boucle locale.")
 
     # 3. Enregistrement dans chaque client Claude (même lanceur pour tous)
-    enregistre = enregistrer_dans_claude(str(lanceur_claude), sans_claude)
+    enregistre = enregistrer_dans_claude(commande_claude, sans_claude)
     relance = ("Relance Claude (ou tape /mcp)" if enregistre
                else "Enregistre Goupil dans Claude (voir plus haut), puis lance Claude")
 
@@ -2314,15 +2722,18 @@ def installer(sans_claude: bool, effacer_refus: bool = False) -> int:
     return 0
 
 
-def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
+def enregistrer_dans_claude(lanceur: Any, sans_claude: bool) -> bool:
     """Le serveur « firefox » dans chaque client Claude trouvé. Claude Code
     (CLI et onglet Code de Claude Desktop : ~/.claude.json) par sa propre
     commande « claude mcp add », ou à la main si elle est introuvable ; la
     conversation de Claude Desktop par son claude_desktop_config.json.
-    Renvoie True si Goupil est enregistré dans au moins un client Claude."""
+    Renvoie True si Goupil est enregistré dans au moins un client Claude.
+    « lanceur » : la commande (liste), ou le seul lanceur (chaîne)."""
+    commande = [lanceur] if isinstance(lanceur, str) else list(lanceur)
+    a_la_main = f"claude mcp add --scope user {NOM_MCP} -- {en_ligne(commande)}"
     if sans_claude:
         dire("ℹ️  À enregistrer dans ton client Claude (serveur MCP « stdio ») :")
-        dire(f"   claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
+        dire(f"   {a_la_main}")
         return False
     claude = trouver_claude()
     trouve = bool(claude) or (Path.home() / ".claude.json").is_file()   # un client existe
@@ -2334,31 +2745,31 @@ def enregistrer_dans_claude(lanceur: str, sans_claude: bool) -> bool:
         else:
             if existante:   # ancienne entrée de Goupil : on la remplace
                 claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
-            r = claude_cmd(claude, "add", "--scope", "user", NOM_MCP, "--", lanceur)
+            r = claude_cmd(claude, "add", "--scope", "user", NOM_MCP, "--", *commande)
             if r.returncode == 0:
                 enregistre = True
                 dire(f"✅ Enregistré dans Claude Code (serveur « {NOM_MCP} »)")
             else:
                 dire(f"⚠️  Claude Code a refusé l'enregistrement : {r.stderr.strip()}")
-                dire(f"   À la main : claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
+                dire(f"   À la main : {a_la_main}")
     elif (Path.home() / ".claude.json").is_file():   # Claude Code a déjà tourné, sans commande trouvée
         enregistre |= afficher_enregistrement("Claude Code", Path.home() / ".claude.json",
-                                              enregistrer_json(Path.home() / ".claude.json", [lanceur], True),
-                                              lanceur)
+                                              enregistrer_json(Path.home() / ".claude.json", commande, True),
+                                              commande)
     for nom, chemin in configs_mcp():
         trouve = True
-        enregistre |= afficher_enregistrement(nom, chemin, enregistrer_json(chemin, [lanceur], False), lanceur)
+        enregistre |= afficher_enregistrement(nom, chemin, enregistrer_json(chemin, commande, False), commande)
     if not trouve:
         dire("⚠️  Aucun Claude trouvé ici (ni Claude Code, ni Claude Desktop). Une fois installé,")
         dire("   enregistre Goupil (serveur MCP « stdio ») :")
-        dire(f"   claude mcp add --scope user {NOM_MCP} -- {shlex.quote(lanceur)}")
+        dire(f"   {a_la_main}")
         dire(f"   ou, dans claude_desktop_config.json : \"mcpServers\": {{\"{NOM_MCP}\": "
-             f"{{\"command\": {json.dumps(lanceur)}, \"args\": []}}}}")
+             f"{{\"command\": {json.dumps(commande[0])}, \"args\": {json.dumps(commande[1:])}}}}}")
         dire("   puis relance l'installation : elle le fera pour toi.")
     return enregistre
 
 
-def afficher_enregistrement(nom: str, chemin: Path, resultat: str, lanceur: str) -> bool:
+def afficher_enregistrement(nom: str, chemin: Path, resultat: str, commande: list[str]) -> bool:
     """Dit le résultat ; True si Goupil est bien enregistré dans ce client."""
     dire({"ajoute": f"✅ Enregistré dans {nom} ({court(chemin)})",
           "deja": f"✅ Déjà enregistré dans {nom}",
@@ -2366,7 +2777,8 @@ def afficher_enregistrement(nom: str, chemin: Path, resultat: str, lanceur: str)
           "illisible": f"⚠️  {court(chemin)} est illisible (ou c'est un lien, ou il n'est pas à toi) : "
                        "je n'y touche pas."}[resultat])
     if resultat == "illisible":
-        dire(f'   À ajouter à la main dans « mcpServers » : "{NOM_MCP}": {{"command": {json.dumps(lanceur)}}}')
+        dire(f'   À ajouter à la main dans « mcpServers » : "{NOM_MCP}": {{"command": {json.dumps(commande[0])}, '
+             f'"args": {json.dumps(commande[1:])}}}')
     return resultat in ("ajoute", "deja")
 
 
@@ -2412,8 +2824,10 @@ def etat() -> int:
     else:
         # Pont fourni par un paquet (NixOS…) : c'est le paquet qui le déclare à Firefox
         print(f"ℹ️  Pont lancé depuis {court(Path(__file__).resolve())} (pas d'installation dans {court(script.parent)})")
+    if WINDOWS and python_du_store(interpreteur()):
+        print("⚠️  Python du Microsoft Store : Firefox ne voit pas ses déclarations (installer celui de python.org)")
     for v, avec_goupil in variantes_trouvees():
-        declare = all((d / f"{NOM_HOTE}.json").exists() for d in v["hotes"])
+        declare = all(est_declare(d) for d in v["hotes"])
         if not avec_goupil:
             continue   # navigateurs sans Goupil : ça ne regarde pas le diagnostic
         if v.get("confine"):
@@ -2491,12 +2905,7 @@ def retirer_dossier_vide(dossier: Path) -> None:
 def desinstaller() -> int:
     passer_sur_le_systeme("desinstaller")
     for d in tous_dossiers_hotes():
-        for nom in (f"{NOM_HOTE}.json", f"{NOM_HOTE}.json.tmp"):
-            if (d / nom).exists():
-                (d / nom).unlink()
-                dire(f"🗑️  Retiré : {court(d / nom)}")
-        retirer_dossier_vide(d)
-        retirer_dossier_vide(d.parent)   # ~/.mozilla ou ~/.config/mozilla, s'ils sont vides
+        retirer_declaration(d)
     claude = trouver_claude()
     if claude and entree_claude(claude):
         r = claude_cmd(claude, "remove", "--scope", "user", NOM_MCP)
@@ -2525,8 +2934,16 @@ def desinstaller() -> int:
         dire("🗑️  Retiré : la réponse du système à « Firefox peut-il lancer goupil ? » (Firefox Snap)")
     dossier = dossier_installation()
     if dossier.is_dir():
-        shutil.rmtree(dossier)
-        dire(f"🗑️  Retiré : {court(dossier)}")
+        # Windows : un fichier encore ouvert (Firefox lancé) ne part pas ; on le dit
+        restes: list[str] = []
+        noter = {("onexc" if sys.version_info >= (3, 12) else "onerror"):
+                 lambda _f, chemin, _e: restes.append(chemin)}
+        shutil.rmtree(dossier, **noter)
+        if restes:
+            dire(f"⚠️  {len(restes)} fichier(s) encore utilisé(s) dans {court(dossier)} : ferme Firefox,")
+            dire("   puis relance la désinstallation.")
+        else:
+            dire(f"🗑️  Retiré : {court(dossier)}")
     dire("✅ Goupil est désinstallé. Il reste l'extension, à retirer dans Firefox si tu le veux.")
     return 0
 
@@ -2541,6 +2958,13 @@ def main() -> None:
         asyncio.run(role_hote())
         return
 
+    # Messages en UTF-8 quoi qu'il arrive (Windows : cp1252 sinon, et les
+    # émojis feraient planter le programme quand la sortie est capturée)
+    for flux in (sys.stdout, sys.stderr):
+        try:
+            flux.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     analyse = argparse.ArgumentParser(
         prog="goupil",
         description="Goupil : pont entre Claude et Firefox (https://github.com/Skollforge/goupil)",
