@@ -89,12 +89,36 @@ def main() -> int:
         try:
             resultat = g.demander_a_firefox("tabs_context", {"createIfEmpty": True})
             print("OK    boucle : une action passe par 127.0.0.1, extension reconnue")
-            return 0 if resultat else 1
+            break
         except g.ErreurPilote as e:
             derniere = e
             time.sleep(1)
-    print(f"ÉCHEC boucle : action refusée après l'appairage ({derniere})")
-    return 1
+    else:
+        print(f"ÉCHEC boucle : action refusée après l'appairage ({derniere})")
+        return 1
+    return fenetre_a_part(str(resultat))
+
+
+def fenetre_a_part(resultat: str) -> int:
+    """Réglage « fenêtre à part, visible » : Claude a sa propre fenêtre, qu'il
+    peut redimensionner (jamais celle de l'utilisateur)."""
+    trouve = re.search(r"tabId (\d+) \(actif\)", resultat)
+    if not trouve:
+        print(f"ÉCHEC fenêtre à part : l'onglet de Claude n'y est pas le seul ({resultat})")
+        return 1
+    tab = int(trouve.group(1))
+    try:
+        g.demander_a_firefox("navigate", {"tabId": tab, "url": "http://127.0.0.1:47700/page.html"})
+        g.demander_a_firefox("resize_window", {"tabId": tab, "width": 900, "height": 700})
+        capture = g.demander_a_firefox("computer", {"action": "screenshot", "tabId": tab})
+    except g.ErreurPilote as e:
+        print(f"ÉCHEC fenêtre à part : {e}")
+        return 1
+    if "arrière-plan" in str(capture):
+        print("ÉCHEC fenêtre à part : capture annoncée en arrière-plan")
+        return 1
+    print("OK    fenêtre à part : sa propre fenêtre, redimensionnable, capture normale")
+    return 0
 
 
 if __name__ == "__main__":

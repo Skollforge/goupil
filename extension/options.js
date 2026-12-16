@@ -108,6 +108,11 @@ const TEXTES = {
     retraitCollecte: "Pour la retirer : Modules complémentaires → Goupil → Permissions et données.",
     sites: "Sites interdits",
     sitesAide: "Un domaine par ligne (sous-domaines compris). Goupil n'y lit rien et n'y fait rien, même si l'onglet est dans le groupe « Claude ». Idéal pour la banque, les impôts, le gestionnaire de mots de passe…",
+    ouverture: "Où Claude ouvre ses onglets",
+    ouvertureCourante: "Dans ma fenêtre Firefox, en arrière-plan (groupe « Claude » replié)",
+    ouvertureReduite: "Dans une fenêtre à part, réduite",
+    ouvertureVisible: "Dans une fenêtre à part, laissée ouverte",
+    ouvertureAide: "Claude ne met jamais ses onglets devant toi. Une fenêtre à part peut quand même prendre le focus en s'ouvrant : sous Wayland, c'est le bureau qui décide. Le réglage vaut pour le prochain groupe « Claude » créé.",
     general: "Général", pause: "En pause (Claude ne peut plus piloter Firefox)",
     enregistrer: "Enregistrer", enregistre: "Enregistré ✔",
     etatOn: "● Prêt : Claude peut piloter les onglets du groupe « Claude ».",
@@ -115,7 +120,7 @@ const TEXTES = {
     etatPause: "● En pause.",
     etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude » ci-dessous.",
     etatAttente: "● Appairé avec Claude, en attente : aucun Claude n'utilise Goupil en ce moment (il se branchera tout seul à sa prochaine action dans Firefox).",
-    etatMaj: "● Le pont doit être mis à jour : refais la connexion ci-dessous (même prompt, il remplace l'ancien).",
+    etatMaj: "● Le pont doit être mis à jour. À partir de la 0.6.0, il le fait tout seul en une minute ; sinon (pont plus ancien, ou installé par un gestionnaire de paquets), refais la connexion ci-dessous : même prompt, il remplace l'ancien.",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
     etatAppairer: "● Claude est là, par la boucle locale : demande-lui une action dans Firefox, puis tape dans la fenêtre « Goupil » le code que Claude affiche, et donne-lui en retour celui de Firefox.",
     aproposIntro: "Goupil laisse Claude piloter ton Firefox de tous les jours, à travers un petit programme local, le pont. Rien n'est envoyé au projet ; ce que Claude lit part chez le fournisseur de l'IA par ton propre client Claude.",
@@ -158,6 +163,11 @@ const TEXTES = {
     retraitCollecte: "To withdraw it: Add-ons → Goupil → Permissions and data.",
     sites: "Blocked sites",
     sitesAide: "One domain per line (subdomains included). Goupil reads nothing and does nothing there, even if the tab is in the “Claude” group. Ideal for your bank, taxes, password manager…",
+    ouverture: "Where Claude opens its tabs",
+    ouvertureCourante: "In my Firefox window, in the background (“Claude” group collapsed)",
+    ouvertureReduite: "In a separate window, minimized",
+    ouvertureVisible: "In a separate window, left open",
+    ouvertureAide: "Claude never brings its tabs in front of you. A separate window may still take focus when it opens: on Wayland, the desktop decides. The setting applies to the next “Claude” group created.",
     general: "General", pause: "Paused (Claude can no longer drive Firefox)",
     enregistrer: "Save", enregistre: "Saved ✔",
     etatOn: "● Ready: Claude can drive the tabs of the “Claude” group.",
@@ -165,7 +175,7 @@ const TEXTES = {
     etatPause: "● Paused.",
     etatOff: "● Not connected to Claude yet: see “Connect to Claude” below.",
     etatAttente: "● Paired with Claude, waiting: no Claude is using Goupil right now (it will connect by itself at its next Firefox action).",
-    etatMaj: "● The bridge needs an update: connect again below (same prompt, it replaces the old one).",
+    etatMaj: "● The bridge needs an update. From 0.6.0 on, it does it by itself within a minute; otherwise (older bridge, or installed by a package manager), connect again below: same prompt, it replaces the old one.",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
     etatAppairer: "● Claude is here, through the local loopback: ask it for a Firefox action, then type in the “Goupil” window the code Claude shows, and give Claude back the one Firefox shows.",
     aproposIntro: "Goupil lets Claude drive your everyday Firefox through a small local program, the bridge. Nothing is sent to the project; what Claude reads goes to the AI provider through your own Claude client.",
@@ -242,8 +252,10 @@ async function afficherEtat() {
 }
 
 async function charger() {
-  const r = await browser.storage.local.get(["pause", "sitesInterdits"]);
+  const r = await browser.storage.local.get(["pause", "sitesInterdits", "ouverture"]);
   $("pause").checked = !!r.pause;
+  const choix = document.querySelector(`input[name=ouverture][value="${["courante", "reduite", "visible"].includes(r.ouverture) ? r.ouverture : "courante"}"]`);
+  choix.checked = true;
   $("sites").value = (r.sitesInterdits || []).join("\n");
   afficherEtat();
 }
@@ -272,7 +284,8 @@ $("enregistrer").addEventListener("click", async () => {
     .map((s) => s.trim().replace(/^[a-z]+:\/\//i, "").replace(/^\*\./, "").replace(/\/.*$/, ""))
     .map((s) => { try { return new URL("https://" + s).hostname.toLowerCase().replace(/\.$/, ""); } catch { return ""; } })
     .filter(Boolean);
-  await browser.storage.local.set({ pause: $("pause").checked, sitesInterdits });
+  const ouverture = (document.querySelector("input[name=ouverture]:checked") || {}).value || "courante";
+  await browser.storage.local.set({ pause: $("pause").checked, sitesInterdits, ouverture });
   $("enregistre").textContent = T.enregistre;
   setTimeout(() => { $("enregistre").textContent = ""; afficherEtat(); }, 1500);
 });

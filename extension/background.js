@@ -522,6 +522,17 @@ function deconnecter() {
   majBadge();
 }
 
+// « 0.10.0 » plus récente que « 0.9.2 » (comparaison nombre par nombre)
+function plusRecente(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  if (pb.some(Number.isNaN) || pa.some(Number.isNaN)) return false;
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  }
+  return false;
+}
+
 function recevoir(port, message) {
   if (!message || typeof message !== "object") return;
   if (message.type === "bonjour") {
@@ -530,6 +541,13 @@ function recevoir(port, message) {
     versionPont = String(message.version || "");
     delaiReconnexion = 2000;
     majBadge();
+    // Pont plus ancien que celui que cette extension attend : il se met à
+    // jour lui-même (à partir de la 0.6.0), avec l'adresse et l'empreinte
+    // épinglées dans l'extension signée. Il vérifie tout, puis s'arrête pour
+    // être relancé (par Firefox ou par Claude) avec la nouvelle version.
+    if (plusRecente(VERSION_PONT, versionPont)) {
+      port.postMessage({ type: "mettre-a-jour", version: GOUPIL_PY.version, sha256: GOUPIL_PY.sha256, url: GOUPIL_PY.url });
+    }
   } else if (message.type === "accord") {
     demanderAccord().then((accepte) => {
       if (hote === port) port.postMessage({ type: "accord", accepte });
@@ -666,10 +684,11 @@ browser.browserAction.onClicked.addListener(clicIcone);
 // pour qu'une lecture lente au démarrage ne puisse pas écraser une valeur
 // plus récente. Renvoie true si la liaison doit être refaite.
 async function chargerReglages() {
-  const r = await browser.storage.local.get(["pause", "sitesInterdits"]);
+  const r = await browser.storage.local.get(["pause", "sitesInterdits", "ouverture"]);
   const aRefaire = !!r.pause !== enPause;
   enPause = !!r.pause;
   sitesInterdits = normaliserSites(r.sitesInterdits);
+  ouverture = OUVERTURES.includes(r.ouverture) ? r.ouverture : "courante";
   return aRefaire;
 }
 
@@ -919,10 +938,53 @@ function decrireOnglets(onglets) {
   return `Onglets du groupe « ${TITRE_GROUPE} » :\n${lignes.join("\n")}`;
 }
 
-async function creerFenetreGroupe() {
-  const fenetre = await browser.windows.create({ url: "about:blank", focused: false });
-  const onglet = fenetre.tabs[0];
+// Où Claude ouvre ses onglets (options) : jamais au premier plan, jamais
+// en volant le focus à l'utilisateur.
+//   courante : dans la fenêtre de l'utilisateur, en arrière-plan, groupe replié
+//   reduite  : fenêtre à part, réduite aussitôt
+//   visible  : fenêtre à part, laissée ouverte
+// Sous Wayland, c'est le compositeur qui décide du focus d'une NOUVELLE
+// fenêtre (KWin la met devant malgré focused: false) : seul « courante »
+// garantit de ne rien voler. Et Firefox n'y apprend jamais qu'une fenêtre est
+// réduite : la promesse de windows.update({ state: "minimized" }) ne se
+// résout pas, d'où le « sans attendre ».
+const OUVERTURES = ["courante", "reduite", "visible"];
+let ouverture = "courante";
+
+// La fenêtre ordinaire (pas privée) où l'utilisateur travaille, s'il y en a une
+async function fenetreUtilisateur() {
+  try {
+    const f = await browser.windows.getLastFocused({ windowTypes: ["normal"] });
+    if (f && f.type === "normal" && !f.incognito) return f;
+  } catch { /* aucune fenêtre */ }
+  const toutes = await browser.windows.getAll({ windowTypes: ["normal"] });
+  return toutes.find((f) => !f.incognito) || null;
+}
+
+async function nouvelOngletDans(windowId) {
+  return browser.tabs.create({ windowId, url: "about:blank", active: false });
+}
+
+// Premier onglet de Claude (le groupe n'existe pas encore)
+async function creerOngletGroupe() {
+  let onglet;
+  const fenetre = ouverture === "courante" ? await fenetreUtilisateur() : null;
+  if (fenetre) {
+    onglet = await nouvelOngletDans(fenetre.id);
+  } else {
+    const nouvelle = await browser.windows.create({ url: "about:blank", focused: false });
+    onglet = nouvelle.tabs[0];
+    if (ouverture === "reduite") {
+      browser.windows.update(nouvelle.id, { state: "minimized" }).catch(() => {});   // sans attendre
+    }
+  }
   await ajouterAuGroupe(onglet.id);
+  // Dans la fenêtre de l'utilisateur, le groupe reste replié : un seul petit
+  // onglet orange « Claude », qu'il déplie s'il veut regarder
+  if (fenetre && groupesDisponibles) {
+    const groupe = await groupeClaude();
+    if (groupe) await browser.tabGroups.update(groupe.id, { collapsed: true }).catch(() => {});
+  }
   return onglet;
 }
 
@@ -1000,13 +1062,11 @@ async function redimensionner(dataUrl, largeur, hauteur) {
   return btoa(binaire);
 }
 
-// captureVisibleTab ne voit que l'onglet affiché de sa fenêtre
-async function rendreVisible(onglet) {
-  if (!onglet.active) {
-    await browser.tabs.update(onglet.id, { active: true });
-    await dormir(300); // laisse le temps à l'onglet de se peindre
-  }
-}
+// Captures par tabs.captureTab (Firefox seul) : photographie l'onglet même
+// en arrière-plan, sans jamais le mettre devant l'utilisateur.
+// (captureVisibleTab, lui, ne voit que l'onglet affiché.)
+const NOTE_ARRIERE_PLAN = " Onglet en arrière-plan : un contenu chargé seulement à l'affichage " +
+  "(images ou listes « paresseuses ») peut manquer ; faire défiler (scroll) pour le déclencher.";
 
 function echelle(params) {
   const s = params.scale ?? 1;
@@ -1015,15 +1075,15 @@ function echelle(params) {
 }
 
 async function capture(onglet, params) {
-  await rendreVisible(onglet);
   reperes.delete(onglet.id);
   const repere = await repereDe(onglet.id);
-  const dataUrl = await browser.tabs.captureVisibleTab(onglet.windowId, { format: "png" });
+  const dataUrl = await browser.tabs.captureTab(onglet.id, { format: "png" });
   const s = echelle(params);
   const l = Math.max(1, Math.round(repere.fw * s));
   const h = Math.max(1, Math.round(repere.fh * s));
   return {
-    text: `Capture de l'onglet ${onglet.id} (repère ${repere.fw}×${repere.fh} ; les coordonnées des clics utilisent ce repère).`,
+    text: `Capture de l'onglet ${onglet.id} (repère ${repere.fw}×${repere.fh} ; les coordonnées des clics utilisent ce repère).` +
+      (onglet.active ? "" : NOTE_ARRIERE_PLAN),
     image: { data: await redimensionner(dataUrl, l, h), mimeType: "image/jpeg" },
   };
 }
@@ -1031,7 +1091,6 @@ async function capture(onglet, params) {
 async function zoom(onglet, params) {
   const r = params.region;
   if (!Array.isArray(r) || r.length !== 4) throw new Error("region attendue : [x0, y0, x1, y1].");
-  await rendreVisible(onglet);
   const repere = await repereDe(onglet.id);
   const [x0, y0] = versCss(repere, [Math.min(r[0], r[2]), Math.min(r[1], r[3])]);
   const [x1, y1] = versCss(repere, [Math.max(r[0], r[2]), Math.max(r[1], r[3])]);
@@ -1042,7 +1101,7 @@ async function zoom(onglet, params) {
   // partie visible : on ajoute le défilement en cours (sx, sy), sinon le zoom
   // découpe la page comme si elle était remontée tout en haut.
   // On capture la zone à la résolution réelle de l'écran (devicePixelRatio)
-  const dataUrl = await browser.tabs.captureVisibleTab(onglet.windowId, {
+  const dataUrl = await browser.tabs.captureTab(onglet.id, {
     format: "png",
     rect: { x: x0 + (vue.sx || 0), y: y0 + (vue.sy || 0), width: largeurCss, height: hauteurCss },
     scale: vue.dpr,
@@ -1139,7 +1198,7 @@ const ACTIONS = {
   async tabs_context({ createIfEmpty }) {
     let onglets = await ongletsDuGroupe();
     if (!onglets.length && createIfEmpty) {
-      await creerFenetreGroupe();
+      await creerOngletGroupe();
       onglets = await ongletsDuGroupe();
     }
     return decrireOnglets(onglets);
@@ -1149,10 +1208,10 @@ const ACTIONS = {
     const onglets = await ongletsDuGroupe();
     let onglet;
     if (onglets.length) {
-      onglet = await browser.tabs.create({ windowId: onglets[0].windowId, url: "about:blank", active: true });
+      onglet = await nouvelOngletDans(onglets[0].windowId);
       await ajouterAuGroupe(onglet.id);
     } else {
-      onglet = await creerFenetreGroupe();
+      onglet = await creerOngletGroupe();
     }
     return `Nouvel onglet créé : tabId ${onglet.id}.\n\n${decrireOnglets(await ongletsDuGroupe())}`;
   },
@@ -1279,6 +1338,14 @@ const ACTIONS = {
 
   async resize_window({ width, height, tabId }) {
     const onglet = await ongletAutorise(tabId);
+    // Jamais la fenêtre de l'utilisateur : seulement une fenêtre où il n'y a
+    // que des onglets du groupe « Claude »
+    const duGroupe = new Set((await ongletsDuGroupe()).map((t) => t.id));
+    const tous = await browser.tabs.query({ windowId: onglet.windowId });
+    if (tous.some((t) => !duGroupe.has(t.id))) {
+      throw new Error("Cette fenêtre est aussi celle de l'utilisateur (ses onglets y sont) : " +
+        "pas de redimensionnement. Les captures restent possibles telles quelles.");
+    }
     await browser.windows.update(onglet.windowId, { state: "normal" });
     await browser.windows.update(onglet.windowId, { width: Math.round(width), height: Math.round(height) });
     reperes.delete(tabId);

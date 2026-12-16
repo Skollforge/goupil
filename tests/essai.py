@@ -138,6 +138,8 @@ def outils():
     err, t, _ = appel("tabs_context", createIfEmpty=True)
     verifier("tabs_context", not err and "tabId" in t, t)
     tab = int(re.search(r"tabId (\d+)", t).group(1))
+    # Réglage par défaut : dans la fenêtre de l'utilisateur, en arrière-plan
+    verifier("1er onglet de Claude en arrière-plan (l'utilisateur garde le sien)", "(actif)" not in t, t)
 
     err, t, _ = appel("navigate", url=PAGE, tabId=tab)
     verifier("navigate", not err and "Banc d'essai" in t, t)
@@ -193,6 +195,9 @@ def outils():
 
     err, t, imgs = appel("computer", action="screenshot", tabId=tab)
     verifier("capture d'écran", not err and len(imgs) == 1, t)
+    verifier("capture d'un onglet en arrière-plan, signalée comme telle", "arrière-plan" in t, t)
+    err, t2, _ = appel("tabs_context")
+    verifier("la capture ne met pas l'onglet au premier plan", not err and "(actif)" not in t2, t2)
     repere = re.search(r"repère (\d+)×(\d+)", t)
     fw, fh = int(repere.group(1)), int(repere.group(2))
 
@@ -221,7 +226,7 @@ def outils():
     verifier("réseau", not err and "page.js" in t, t)
 
     err, t, _ = appel("resize_window", width=1200, height=800, tabId=tab)
-    verifier("resize_window", not err, t)
+    verifier("resize_window refusé dans la fenêtre de l'utilisateur", err and "utilisateur" in t, t)
 
     # --- Navigation encadrée ---
     err, t, _ = appel("navigate", url="javascript:alert(1)", tabId=tab)
@@ -237,6 +242,7 @@ def outils():
     err, t, _ = appel("tabs_create")
     verifier("tabs_create", not err and "Nouvel onglet" in t, t)
     nouveau = int(re.search(r"tabId (\d+)\.", t).group(1))
+    verifier("tabs_create : onglet en arrière-plan", f"tabId {nouveau} (actif)" not in t, t)
     err, t, _ = appel("tabs_close", tabId=nouveau)
     verifier("tabs_close", not err, t)
 

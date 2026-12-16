@@ -675,7 +675,7 @@ def ecrire_websocket(ecrivain: asyncio.StreamWriter, message: dict) -> None:
 OUTILS = json.loads(r"""[
  {
   "name": "tabs_context",
-  "description": "Get context information about the current MCP tab group (a Firefox tab group named \"Claude\"). Returns all tab IDs inside the group if it exists. CRITICAL: You must get the context at least once before using other browser automation tools so you know what tabs exist. Each new conversation should create its own new tab (using tabs_create) rather than reusing existing tabs, unless the user explicitly asks to use an existing tab. The user can share one of their own tabs with you by dragging it into the \"Claude\" group.\n\ncreateIfEmpty: Creates a new \"Claude\" tab group (in a new window) with an empty tab if none exists. If the group already exists, this parameter has no effect.",
+  "description": "Get context information about the current MCP tab group (a Firefox tab group named \"Claude\"). Returns all tab IDs inside the group if it exists. CRITICAL: You must get the context at least once before using other browser automation tools so you know what tabs exist. Each new conversation should create its own new tab (using tabs_create) rather than reusing existing tabs, unless the user explicitly asks to use an existing tab. The user can share one of their own tabs with you by dragging it into the \"Claude\" group.\n\ncreateIfEmpty: Creates a new \"Claude\" tab group with an empty background tab if none exists (where it opens is the user's choice in Goupil's options; it never takes focus). If the group already exists, this parameter has no effect.",
   "inputSchema": {
    "properties": {
     "createIfEmpty": {
@@ -687,7 +687,7 @@ OUTILS = json.loads(r"""[
  },
  {
   "name": "tabs_create",
-  "description": "Creates a new empty tab in the MCP tab group. CRITICAL: You must get the context using tabs_context at least once before using other browser automation tools so you know what tabs exist. Tabs you create are yours to clean up: close each one with tabs_close as soon as you no longer need it, and close any that remain before finishing your task. Leave a tab open only if the user asked to see it or wants it kept open.",
+  "description": "Creates a new empty tab in the MCP tab group, in the background (never brought in front of the user; screenshots still work). CRITICAL: You must get the context using tabs_context at least once before using other browser automation tools so you know what tabs exist. Tabs you create are yours to clean up: close each one with tabs_close as soon as you no longer need it, and close any that remain before finishing your task. Leave a tab open only if the user asked to see it or wants it kept open.",
   "inputSchema": {
    "properties": {},
    "type": "object"
@@ -1000,6 +1000,92 @@ async def ligne_courte(lecteur: asyncio.StreamReader) -> bytes:
     return ligne
 
 
+# =============================================================================
+#  Mise à jour automatique du pont (à partir de la 0.6.0)
+#
+#  L'extension (signée par Mozilla) épingle la version du pont qu'elle
+#  attend, son adresse et son empreinte SHA-256. Quand elle trouve un pont
+#  plus ancien, elle lui demande de se mettre à jour : il télécharge CETTE
+#  version, vérifie l'empreinte, remplace son propre fichier d'un coup, puis
+#  s'arrête. Firefox (trajet direct) ou Claude (boucle locale) le relancent
+#  avec la nouvelle version. Jamais de retour en arrière, jamais d'autre
+#  adresse que les versions publiées du dépôt, jamais un fichier qu'on n'a
+#  pas installé nous-mêmes (installé par Nix, un paquet… : on n'y touche pas).
+# =============================================================================
+URL_PONT = re.compile(r"^https://raw\.githubusercontent\.com/Skollforge/goupil/v(\d+\.\d+\.\d+)/pont/goupil\.py$")
+TAILLE_MAX_PONT = 2 * 1024 * 1024
+_maj_tentee = threading.Event()   # une seule tentative par processus
+
+
+def version_tuple(version: Any) -> tuple:
+    if not isinstance(version, str) or not re.fullmatch(r"\d+(\.\d+){0,3}", version):
+        return ()
+    return tuple(int(n) for n in version.split("."))
+
+
+def plus_recente(a: Any, b: Any) -> bool:
+    """a strictement plus récente que b (fausse si l'une est illisible)."""
+    ta, tb = version_tuple(a), version_tuple(b)
+    return bool(ta) and bool(tb) and ta > tb
+
+
+def mettre_a_jour_pont(demande: dict) -> str:
+    """Remplace le pont installé par la version demandée. Renvoie « fait »,
+    ou la raison du refus (jamais d'exception)."""
+    version, empreinte, url = demande.get("version"), demande.get("sha256"), demande.get("url")
+    if not plus_recente(version, VERSION):
+        return "pas plus récente"
+    trouve = URL_PONT.match(url) if isinstance(url, str) else None
+    if not trouve or trouve.group(1) != version:
+        return "adresse refusée"
+    if not isinstance(empreinte, str) or not re.fullmatch(r"[0-9a-f]{64}", empreinte):
+        return "empreinte illisible"
+    cible = dossier_installation() / "goupil.py"
+    try:
+        if Path(__file__).resolve() != cible.resolve():
+            return "pas la copie installée"
+    except OSError:
+        return "pas la copie installée"
+    if not (os.access(cible, os.W_OK) and os.access(cible.parent, os.W_OK)):
+        return "fichier non modifiable"
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=30) as reponse:
+            contenu = reponse.read(TAILLE_MAX_PONT + 1)
+    except (OSError, ValueError) as e:
+        return f"téléchargement impossible ({type(e).__name__})"
+    if len(contenu) > TAILLE_MAX_PONT:
+        return "fichier trop gros"
+    if not hmac.compare_digest(hashlib.sha256(contenu).hexdigest(), empreinte):
+        return "empreinte différente"
+    if f'VERSION = "{version}"'.encode() not in contenu:
+        return "version différente dans le fichier"
+    provisoire = cible.with_name(f".goupil.py.{os.getpid()}.maj")
+    try:
+        with open(provisoire, "wb") as f:
+            f.write(contenu)
+        os.chmod(provisoire, stat.S_IMODE(cible.stat().st_mode))
+        os.replace(provisoire, cible)   # d'un coup : jamais de fichier à moitié écrit
+    except OSError as e:
+        try:
+            provisoire.unlink()
+        except OSError:
+            pass
+        return f"écriture impossible ({type(e).__name__})"
+    return "fait"
+
+
+def mise_a_jour_puis_arret(demande: dict) -> None:
+    if _maj_tentee.is_set():
+        return
+    _maj_tentee.set()
+    resultat = mettre_a_jour_pont(demande)
+    print(f"Goupil : mise à jour du pont vers {str(demande.get('version'))[:20]} : {resultat}", file=sys.stderr)
+    if resultat == "fait":
+        sys.stderr.flush()
+        os._exit(0)   # relancé par Firefox ou par Claude, avec le nouveau fichier
+
+
 class Hote:
     def __init__(self) -> None:
         self.compteur = itertools.count(1)
@@ -1034,6 +1120,10 @@ class Hote:
         elif message.get("type") == "revoquer":
             revoquer_autorisation()   # les deux secrets, quel que soit le trajet
             effacer_cle_boucle()
+        elif message.get("type") == "mettre-a-jour":
+            # Dans un fil : le téléchargement ne doit pas bloquer les actions
+            threading.Thread(target=mise_a_jour_puis_arret, args=(message,), daemon=True,
+                             name="goupil-maj").start()
         elif isinstance(message.get("id"), int):
             attente = self.attentes.pop(message["id"], None)
             if attente and not attente.done():
@@ -1438,9 +1528,23 @@ class Porte(Hote):
         self.relais_jusqua = 0.0               # … jusqu'à cette heure au plus (pas de blocage sans fin)
         self.appairages_jusqua = 0.0           # pas de nouvel appairage avant cette heure
         self.changement = asyncio.Event()      # une extension arrive ou s'en va
+        self.serveur: Any = None               # asyncio.Server qui tient le port
 
     def pret(self) -> bool:
         return self.lien is not None and not self.lien.is_closing()
+
+    def ceder(self) -> None:
+        """Un pont plus récent veut la porte : on lâche le port et toutes les
+        liaisons. Firefox et les autres Claude se rebranchent sur la nouvelle."""
+        if self.serveur is not None:
+            self.serveur.close()
+            if hasattr(self.serveur, "close_clients"):   # Python ≥ 3.13
+                self.serveur.close_clients()
+        for ecrivain in (self.lien, self.attente):
+            if ecrivain is not None:
+                ecrivain.close()
+        with _porte_verrou:
+            _porte_ouverte[0] = False   # ce processus pourra en rouvrir une plus tard
 
     def relais_actif(self) -> Any:
         if self.relais is not None and time.monotonic() > self.relais_jusqua:
@@ -1576,6 +1680,12 @@ class Porte(Hote):
                     cle, reponse.get("preuve"), "claude>porte", self.port, alea_claude, alea):
                 await repondre({"ok": False, "erreur": "Ce Claude n'a pas le secret de l'appairage : refus."})
                 return
+            # Un pont plus récent (et qui a le secret) demande la porte : on la
+            # lui laisse, sinon les vieux processus gardent Firefox pour eux
+            if reponse.get("ceder") is True and plus_recente(bonjour.get("version"), VERSION):
+                await repondre({"ok": False, "cede": True})
+                self.ceder()
+                return
 
         # 2. Firefox est-il là ? (on lui laisse le temps de frapper à la porte)
         attendre = bonjour.get("attendre")
@@ -1639,8 +1749,12 @@ def ouvrir_porte(port: int) -> bool:
     async def principal() -> None:
         porte = Porte(port)
         serveur = await asyncio.start_server(porte.accueillir, sock=s, limit=TAILLE_MAX_VERS_FIREFOX * 2)
+        porte.serveur = serveur
         async with serveur:
-            await serveur.serve_forever()
+            try:
+                await serveur.serve_forever()
+            except asyncio.CancelledError:
+                pass   # porte cédée à un pont plus récent
 
     threading.Thread(target=lambda: asyncio.run(principal()), daemon=True, name="goupil-porte").start()
     return True
@@ -1789,7 +1903,7 @@ def se_presenter(s: socket.socket, port: int, attendre: float) -> Optional[tuple
     alea = secrets.token_hex(16)
     try:
         s.settimeout(3)
-        envoyer_ligne(fichier, {"type": "bonjour", "alea": alea, "attendre": attendre})
+        envoyer_ligne(fichier, {"type": "bonjour", "alea": alea, "attendre": attendre, "version": VERSION})
         defi = lire_ligne(fichier)
         if defi.get("type") != "defi" or "goupil" not in defi:
             raise ValueError("pas une porte Goupil")
@@ -1798,11 +1912,17 @@ def se_presenter(s: socket.socket, port: int, attendre: float) -> Optional[tuple
             # Déjà appairé : la porte DOIT prouver le secret, sur ce port précis
             if not preuve_valide(cle, defi.get("preuve"), "porte>claude", str(port), alea, alea_porte):
                 raise ValueError("pas notre secret")
-            envoyer_ligne(fichier, {"preuve": preuve(cle, "claude>porte", str(port), alea, alea_porte)})
+            # Porte tenue par un pont plus ancien : on lui demande de céder
+            ceder = plus_recente(VERSION, defi.get("goupil"))
+            envoyer_ligne(fichier, {"preuve": preuve(cle, "claude>porte", str(port), alea, alea_porte),
+                                    "ceder": ceder})
         elif defi.get("preuve") is not None:
             raise ValueError("porte d'un autre appairage")
         s.settimeout(attendre + 5)
         accueil = lire_ligne(fichier)
+        if accueil.get("cede") is True:
+            s.close()
+            return CEDEE
         if not accueil.get("ok"):
             raise ValueError("refus")
         accueil["reconnu"] = bool(cle)
@@ -1812,6 +1932,7 @@ def se_presenter(s: socket.socket, port: int, attendre: float) -> Optional[tuple
         return None
 
 
+CEDEE: Any = "cédée"   # se_presenter : la vieille porte vient de nous laisser le port
 _porte_verrou = threading.Lock()
 _porte_ouverte = [False]   # ce processus tient-il déjà une porte ? (jamais deux)
 
@@ -1830,6 +1951,16 @@ def joindre_porte(attendre: float) -> tuple[socket.socket, Any, dict]:
             except OSError:
                 continue
             trouve = se_presenter(s, port, attendre)
+            if trouve is CEDEE:
+                # Le vieux pont lâche le port : on le reprend aussitôt
+                for _ in range(20):
+                    with _porte_verrou:
+                        if not _porte_ouverte[0] and ouvrir_porte(port):
+                            _porte_ouverte[0] = True
+                    if _porte_ouverte[0]:
+                        break
+                    time.sleep(0.1)
+                return joindre_porte(attendre)
             if trouve is not None:
                 return trouve
         if essai == 0:

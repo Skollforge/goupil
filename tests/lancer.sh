@@ -90,6 +90,9 @@ python3 "$ICI/tests/installation.py" || STATUT=1
 echo "=== Windows : simulation, et prise TCP pour de vrai ==="
 python3 "$ICI/tests/windows.py" || STATUT=1
 
+echo "=== Le pont suit l'extension (mise à jour, porte cédée) ==="
+python3 "$ICI/tests/maj.py" || STATUT=1
+
 echo "=== Boucle locale (pont seul, fausse extension) ==="
 python3 "$ICI/tests/boucle.py" | sed 's/^✅/OK   /; s/^❌/ÉCHEC/' || STATUT=1
 
@@ -116,6 +119,8 @@ cat >>"$TMP/extension2/background.js" <<'FIN'
 
 // --- ajouté par tests/lancer.sh ---
 collecteAccordee = async () => true;   // lecture des pages accordée (testée avec l'autre Firefox)
+// Ici, Claude travaille dans une fenêtre à part (l'autre Firefox teste le réglage par défaut)
+browser.storage.local.set({ ouverture: "visible" }).then(appliquerReglages);
 ouvrirFenetreAppairage = async (a) => {
   for (let i = 0; i < 60 && appairage === a; i++) {
     const r = await fetch("http://127.0.0.1:47701/code-claude.txt", { cache: "no-store" }).catch(() => null);
