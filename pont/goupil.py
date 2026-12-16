@@ -1006,15 +1006,27 @@ async def ligne_courte(lecteur: asyncio.StreamReader) -> bytes:
 #  L'extension (signée par Mozilla) épingle la version du pont qu'elle
 #  attend, son adresse et son empreinte SHA-256. Quand elle trouve un pont
 #  plus ancien, elle lui demande de se mettre à jour : il télécharge CETTE
-#  version, vérifie l'empreinte, remplace son propre fichier d'un coup, puis
-#  s'arrête. Firefox (trajet direct) ou Claude (boucle locale) le relancent
-#  avec la nouvelle version. Jamais de retour en arrière, jamais d'autre
+#  version, vérifie l'empreinte et remplace son propre fichier d'un coup.
+#  Hôte lancé par Firefox (trajet direct) : il s'arrête aussitôt, Firefox le
+#  relance avec la nouvelle version. Porte de la boucle locale (dans le
+#  « goupil.py mcp » de Claude) : il continue de servir sa session (Claude ne
+#  relance pas un serveur MCP arrêté) ; le prochain lancement sera neuf et
+#  fera céder la vieille porte. Jamais de retour en arrière, jamais d'autre
 #  adresse que les versions publiées du dépôt, jamais un fichier qu'on n'a
-#  pas installé nous-mêmes (installé par Nix, un paquet… : on n'y touche pas).
+#  pas installé nous-mêmes (lien symbolique, installé par Nix ou un paquet,
+#  dossier partagé avec d'autres comptes : on n'y touche pas).
+#  Seul appel réseau du pont : vers raw.githubusercontent.com (GitHub voit
+#  l'adresse IP), seulement quand l'extension le demande ; débrayable dans
+#  les options de l'extension.
 # =============================================================================
-URL_PONT = re.compile(r"^https://raw\.githubusercontent\.com/Skollforge/goupil/v(\d+\.\d+\.\d+)/pont/goupil\.py$")
+URL_PONT = re.compile(r"https://raw\.githubusercontent\.com/Skollforge/goupil/v(\d+\.\d+\.\d+)/pont/goupil\.py")
 TAILLE_MAX_PONT = 2 * 1024 * 1024
-_maj_tentee = threading.Event()   # une seule tentative par processus
+# Refus de fond : plus jamais de tentative dans ce processus. Échec réseau
+# (VPN qui monte, pas de Wi-Fi) : nouvel essai permis 10 min plus tard.
+REFUS_DEFINITIFS = {"pas plus récente", "adresse refusée", "empreinte illisible", "pas la copie installée",
+                    "fichier non modifiable", "empreinte différente", "version différente dans le fichier",
+                    "fichier trop gros", "fait"}
+_maj = {"verrou": threading.Lock(), "fini": False, "pas_avant": 0.0}
 
 
 def version_tuple(version: Any) -> tuple:
@@ -1035,22 +1047,31 @@ def mettre_a_jour_pont(demande: dict) -> str:
     version, empreinte, url = demande.get("version"), demande.get("sha256"), demande.get("url")
     if not plus_recente(version, VERSION):
         return "pas plus récente"
-    trouve = URL_PONT.match(url) if isinstance(url, str) else None
+    trouve = URL_PONT.fullmatch(url) if isinstance(url, str) else None
     if not trouve or trouve.group(1) != version:
         return "adresse refusée"
     if not isinstance(empreinte, str) or not re.fullmatch(r"[0-9a-f]{64}", empreinte):
         return "empreinte illisible"
     cible = dossier_installation() / "goupil.py"
     try:
-        if Path(__file__).resolve() != cible.resolve():
+        if cible.is_symlink() or Path(__file__).resolve() != cible.resolve():
             return "pas la copie installée"
+        if not WINDOWS:
+            # Fichier et dossier à nous seuls (un dossier partagé laisserait un
+            # autre compte glisser son code entre la vérification et le lancement)
+            for chemin in (cible, cible.parent):
+                infos = chemin.stat()
+                if infos.st_uid != os.getuid() or infos.st_mode & 0o022:
+                    return "pas la copie installée"
     except OSError:
         return "pas la copie installée"
     if not (os.access(cible, os.W_OK) and os.access(cible.parent, os.W_OK)):
         return "fichier non modifiable"
     import urllib.request
     try:
-        with urllib.request.urlopen(url, timeout=30) as reponse:
+        # User-Agent neutre : ni la version de Python, ni rien d'autre
+        requete = urllib.request.Request(url, headers={"User-Agent": "goupil"})
+        with urllib.request.urlopen(requete, timeout=30) as reponse:  # nosec B310 : https imposé par URL_PONT
             contenu = reponse.read(TAILLE_MAX_PONT + 1)
     except (OSError, ValueError) as e:
         return f"téléchargement impossible ({type(e).__name__})"
@@ -1060,30 +1081,32 @@ def mettre_a_jour_pont(demande: dict) -> str:
         return "empreinte différente"
     if f'VERSION = "{version}"'.encode() not in contenu:
         return "version différente dans le fichier"
-    provisoire = cible.with_name(f".goupil.py.{os.getpid()}.maj")
     try:
-        with open(provisoire, "wb") as f:
-            f.write(contenu)
-        os.chmod(provisoire, stat.S_IMODE(cible.stat().st_mode))
-        os.replace(provisoire, cible)   # d'un coup : jamais de fichier à moitié écrit
+        # D'un coup (jamais de fichier à moitié écrit), sans suivre de lien posé
+        # à la place du fichier provisoire ; ni setuid ni écriture pour les autres
+        ecrire_fichier(cible, contenu, stat.S_IMODE(cible.stat().st_mode) & 0o755)
     except OSError as e:
-        try:
-            provisoire.unlink()
-        except OSError:
-            pass
         return f"écriture impossible ({type(e).__name__})"
     return "fait"
 
 
-def mise_a_jour_puis_arret(demande: dict) -> None:
-    if _maj_tentee.is_set():
-        return
-    _maj_tentee.set()
-    resultat = mettre_a_jour_pont(demande)
-    print(f"Goupil : mise à jour du pont vers {str(demande.get('version'))[:20]} : {resultat}", file=sys.stderr)
+def mettre_a_jour_en_fond(demande: dict, arreter: bool) -> None:
+    """Une tentative à la fois ; « arreter » : hôte lancé par Firefox, qui le
+    relancera avec le nouveau fichier."""
+    with _maj["verrou"]:
+        if _maj["fini"] or time.monotonic() < _maj["pas_avant"]:
+            return
+        resultat = mettre_a_jour_pont(demande)
+        if resultat in REFUS_DEFINITIFS:
+            _maj["fini"] = True
+        else:
+            _maj["pas_avant"] = time.monotonic() + 600
     if resultat == "fait":
-        sys.stderr.flush()
-        os._exit(0)   # relancé par Firefox ou par Claude, avec le nouveau fichier
+        if arreter:
+            os._exit(0)
+    elif resultat not in ("pas plus récente", "pas la copie installée", "fichier non modifiable"):
+        # Seulement les vrais échecs (le succès se voit dans le badge)
+        print(f"Goupil : mise à jour du pont impossible : {resultat}", file=sys.stderr)
 
 
 class Hote:
@@ -1093,6 +1116,7 @@ class Hote:
         self.demande: Optional[asyncio.Future] = None   # accord en attente
         self.cle_prise: Optional[bytes] = None           # prise TCP : clé de ce lancement
         self.inconnus = 0                                # prise TCP : visiteurs pas encore reconnus
+        self.arreter_apres_maj = True                    # hôte de Firefox : relancé par lui
 
     def vers_extension(self, message: dict) -> None:
         donnees = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
@@ -1122,8 +1146,8 @@ class Hote:
             effacer_cle_boucle()
         elif message.get("type") == "mettre-a-jour":
             # Dans un fil : le téléchargement ne doit pas bloquer les actions
-            threading.Thread(target=mise_a_jour_puis_arret, args=(message,), daemon=True,
-                             name="goupil-maj").start()
+            threading.Thread(target=mettre_a_jour_en_fond, args=(message, self.arreter_apres_maj),
+                             daemon=True, name="goupil-maj").start()
         elif isinstance(message.get("id"), int):
             attente = self.attentes.pop(message["id"], None)
             if attente and not attente.done():
@@ -1529,6 +1553,7 @@ class Porte(Hote):
         self.appairages_jusqua = 0.0           # pas de nouvel appairage avant cette heure
         self.changement = asyncio.Event()      # une extension arrive ou s'en va
         self.serveur: Any = None               # asyncio.Server qui tient le port
+        self.arreter_apres_maj = False         # dans le processus MCP de Claude : on continue
 
     def pret(self) -> bool:
         return self.lien is not None and not self.lien.is_closing()
@@ -1894,7 +1919,8 @@ def lire_ligne(fichier: Any) -> dict:
     return message if isinstance(message, dict) else {}
 
 
-def se_presenter(s: socket.socket, port: int, attendre: float) -> Optional[tuple[socket.socket, Any, dict]]:
+def se_presenter(s: socket.socket, port: int, attendre: float,
+                 demander_cession: bool = True) -> Optional[tuple[socket.socket, Any, dict]]:
     """Défi-réponse avec la porte. None si ce n'est pas une porte Goupil, ou
     si elle n'a pas NOTRE secret (programme qui squatte le port, relais).
     « reconnu » est calculé ici, jamais cru sur parole."""
@@ -1913,7 +1939,7 @@ def se_presenter(s: socket.socket, port: int, attendre: float) -> Optional[tuple
             if not preuve_valide(cle, defi.get("preuve"), "porte>claude", str(port), alea, alea_porte):
                 raise ValueError("pas notre secret")
             # Porte tenue par un pont plus ancien : on lui demande de céder
-            ceder = plus_recente(VERSION, defi.get("goupil"))
+            ceder = demander_cession and plus_recente(VERSION, defi.get("goupil"))
             envoyer_ligne(fichier, {"preuve": preuve(cle, "claude>porte", str(port), alea, alea_porte),
                                     "ceder": ceder})
         elif defi.get("preuve") is not None:
@@ -1937,7 +1963,7 @@ _porte_verrou = threading.Lock()
 _porte_ouverte = [False]   # ce processus tient-il déjà une porte ? (jamais deux)
 
 
-def joindre_porte(attendre: float) -> tuple[socket.socket, Any, dict]:
+def joindre_porte(attendre: float, cessions: int = 2) -> tuple[socket.socket, Any, dict]:
     """La première porte Goupil qui répond, dans l'ordre des ports ; s'il n'y
     en a aucune, on l'ouvre nous-mêmes sur le premier port libre."""
     for essai in range(2):
@@ -1950,7 +1976,7 @@ def joindre_porte(attendre: float) -> tuple[socket.socket, Any, dict]:
                 continue
             except OSError:
                 continue
-            trouve = se_presenter(s, port, attendre)
+            trouve = se_presenter(s, port, attendre, demander_cession=cessions > 0)
             if trouve is CEDEE:
                 # Le vieux pont lâche le port : on le reprend aussitôt
                 for _ in range(20):
@@ -1960,7 +1986,7 @@ def joindre_porte(attendre: float) -> tuple[socket.socket, Any, dict]:
                     if _porte_ouverte[0]:
                         break
                     time.sleep(0.1)
-                return joindre_porte(attendre)
+                return joindre_porte(attendre, cessions - 1)   # borné : pas de ping-pong sans fin
             if trouve is not None:
                 return trouve
         if essai == 0:

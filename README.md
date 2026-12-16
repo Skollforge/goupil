@@ -113,8 +113,12 @@ need to know, without jargon.
 
 **What is protected**
 
-- 🏠 **Everything stays at home.** Goupil talks to no server, not ours
-  (there isn't one), not anyone else's. Nothing listens on your network:
+- 🏠 **Everything stays at home.** Goupil talks to no server of ours
+  (there isn't one). Its only outgoing request: when the extension is
+  updated and expects a newer bridge, the bridge downloads that exact
+  version from GitHub (`raw.githubusercontent.com`, which then sees your IP
+  address), checks its fingerprint and replaces itself. You can turn this
+  off in the options (“Update the bridge by itself”). Nothing listens on your network:
   a hacker on the Internet or on the café Wi-Fi has nothing to knock on
   (the local loopback, used for a Flatpak or Snap Firefox, is only
   reachable from your own computer).
@@ -125,7 +129,11 @@ need to know, without jargon.
   client wants to use Firefox, a window asks you "Allow / Refuse". You can
   take that access back at any time in the options.
 - 🗂️ **Claude stays in its corner.** It only acts on tabs in the "Claude"
-  group. Your other tabs, it doesn't see them.
+  group. Your other tabs, it doesn't see them. By default its tabs open in
+  your window, **in the background**, group collapsed: it never takes the
+  tab you are looking at nor the focus (adjustable in the options: separate
+  window, minimized or visible). Downside: you see less of what it does;
+  expand the group to watch.
 - 🚫 **Your sensitive sites stay out of reach.** Add your bank, your taxes,
   your password manager to the *blocked sites*: Goupil reads nothing and
   does nothing there.
@@ -332,8 +340,13 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──Unix socket──► 
   of `pont/goupil.py` into `extension/empreinte.js`. The prompt contains
   it, and the tests check that it is up to date. It also carries the
   bridge version the extension expects; if the installed bridge has another
-  version, the badge turns **MAJ** (update needed). The extension can move
-  on without the bridge changing (0.3.1 used bridge 0.3.0).
+  version, the badge turns **MAJ** (update needed). From 0.6.0 on, an
+  older bridge updates itself: it only accepts a newer version, from a
+  published tag of this repository, with exactly the fingerprint pinned in
+  the Mozilla-signed extension, and never touches a file it did not
+  install (symbolic link, Nix or package, folder shared with other
+  accounts). The extension can move on without the bridge changing (0.3.1
+  used bridge 0.3.0).
 
 ## Security in detail
 
@@ -388,7 +401,7 @@ with it), and backups of `~/.config` carry them too.
 | `get_page_text` | main text of the page |
 | `read_console_messages` | console messages |
 | `read_network_requests` | the tab's network requests |
-| `resize_window` | resizes the window |
+| `resize_window` | resizes the window (only a window holding nothing but Claude's tabs: never yours) |
 
 ## Known limits
 
@@ -415,7 +428,7 @@ shows, line by line, what is in place and what is missing.
 | **OFF** | Firefox could not start the bridge | do the install, or restart Firefox right after |
 | **II** | paused | click the icon |
 | **?** | Claude is here through the local loopback, pairing needed (or in progress) | ask Claude for a Firefox action; during a pairing, a click brings its window back |
-| **MAJ** | update needed: the bridge is not at the extension's version | copy the prompt from the options into Claude Code again |
+| **MAJ** | update needed: the bridge is older than the extension expects | from 0.6.0 it updates itself (at once with a regular Firefox, at the next Claude start with Flatpak/Snap); otherwise copy the prompt from the options into Claude Code again |
 | **2×** | another Firefox is already using the bridge | close the other Firefox |
 
 - **Claude Code doesn't see the tools**: open a new session, or type
@@ -450,8 +463,9 @@ removes the `Goupil` folder, the registry key and the Claude entries.
   Claude can do nothing in Firefox. Withdraw it at any time: Add-ons →
   Goupil → Permissions and data (the options page shows whether it is
   granted).
-- Apart from the one-time download of the bridge from GitHub at install
-  time, the only thing that leaves your computer is what **Claude reads** in
+- Apart from downloading the bridge from GitHub (at install time, then for
+  each new version the extension expects, if “Update the bridge by itself”
+  is checked: GitHub then sees your IP address), the only thing that leaves your computer is what **Claude reads** in
   a page (text, screenshots): it goes to the AI provider **through your own
   Claude client**, exactly as if you had pasted it there yourself.
 - Claude Code keeps in its session history (`~/.claude/projects/`)

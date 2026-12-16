@@ -112,7 +112,8 @@ const TEXTES = {
     ouvertureCourante: "Dans ma fenêtre Firefox, en arrière-plan (groupe « Claude » replié)",
     ouvertureReduite: "Dans une fenêtre à part, réduite",
     ouvertureVisible: "Dans une fenêtre à part, laissée ouverte",
-    ouvertureAide: "Claude ne met jamais ses onglets devant toi. Une fenêtre à part peut quand même prendre le focus en s'ouvrant : sous Wayland, c'est le bureau qui décide. Le réglage vaut pour le prochain groupe « Claude » créé.",
+    ouvertureAide: "Claude ne met jamais ses onglets devant toi. Une fenêtre à part peut quand même prendre le focus en s'ouvrant : sous Wayland, c'est le bureau qui décide. Sans fenêtre ordinaire ouverte (seulement des fenêtres privées), Claude ouvre une fenêtre à part, réduite. Le réglage vaut pour le prochain groupe « Claude » créé.",
+    majAuto: "Mettre à jour le pont tout seul quand l'extension change (il télécharge sa nouvelle version sur GitHub, qui voit alors ton adresse IP ; empreinte vérifiée)",
     general: "Général", pause: "En pause (Claude ne peut plus piloter Firefox)",
     enregistrer: "Enregistrer", enregistre: "Enregistré ✔",
     etatOn: "● Prêt : Claude peut piloter les onglets du groupe « Claude ».",
@@ -120,7 +121,7 @@ const TEXTES = {
     etatPause: "● En pause.",
     etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude » ci-dessous.",
     etatAttente: "● Appairé avec Claude, en attente : aucun Claude n'utilise Goupil en ce moment (il se branchera tout seul à sa prochaine action dans Firefox).",
-    etatMaj: "● Le pont doit être mis à jour. À partir de la 0.6.0, il le fait tout seul en une minute ; sinon (pont plus ancien, ou installé par un gestionnaire de paquets), refais la connexion ci-dessous : même prompt, il remplace l'ancien.",
+    etatMaj: "● Le pont doit être mis à jour. À partir de la 0.6.0, il le fait tout seul si la case « Mettre à jour le pont tout seul » est cochée (effet immédiat avec un Firefox ordinaire, au prochain lancement de Claude avec un Firefox Flatpak ou Snap). Sinon (pont plus ancien, case décochée, installé par un gestionnaire de paquets), refais la connexion ci-dessous : même prompt, il remplace l'ancien.",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
     etatAppairer: "● Claude est là, par la boucle locale : demande-lui une action dans Firefox, puis tape dans la fenêtre « Goupil » le code que Claude affiche, et donne-lui en retour celui de Firefox.",
     aproposIntro: "Goupil laisse Claude piloter ton Firefox de tous les jours, à travers un petit programme local, le pont. Rien n'est envoyé au projet ; ce que Claude lit part chez le fournisseur de l'IA par ton propre client Claude.",
@@ -167,7 +168,8 @@ const TEXTES = {
     ouvertureCourante: "In my Firefox window, in the background (“Claude” group collapsed)",
     ouvertureReduite: "In a separate window, minimized",
     ouvertureVisible: "In a separate window, left open",
-    ouvertureAide: "Claude never brings its tabs in front of you. A separate window may still take focus when it opens: on Wayland, the desktop decides. The setting applies to the next “Claude” group created.",
+    ouvertureAide: "Claude never brings its tabs in front of you. A separate window may still take focus when it opens: on Wayland, the desktop decides. With no regular window open (only private ones), Claude opens a separate, minimized window. The setting applies to the next “Claude” group created.",
+    majAuto: "Update the bridge by itself when the extension changes (it downloads its new version from GitHub, which then sees your IP address; fingerprint checked)",
     general: "General", pause: "Paused (Claude can no longer drive Firefox)",
     enregistrer: "Save", enregistre: "Saved ✔",
     etatOn: "● Ready: Claude can drive the tabs of the “Claude” group.",
@@ -175,7 +177,7 @@ const TEXTES = {
     etatPause: "● Paused.",
     etatOff: "● Not connected to Claude yet: see “Connect to Claude” below.",
     etatAttente: "● Paired with Claude, waiting: no Claude is using Goupil right now (it will connect by itself at its next Firefox action).",
-    etatMaj: "● The bridge needs an update. From 0.6.0 on, it does it by itself within a minute; otherwise (older bridge, or installed by a package manager), connect again below: same prompt, it replaces the old one.",
+    etatMaj: "● The bridge needs an update. From 0.6.0 on, it does it by itself if “Update the bridge by itself” is checked (at once with a regular Firefox, at the next Claude start with a Flatpak or Snap Firefox). Otherwise (older bridge, box unchecked, installed by a package manager), connect again below: same prompt, it replaces the old one.",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
     etatAppairer: "● Claude is here, through the local loopback: ask it for a Firefox action, then type in the “Goupil” window the code Claude shows, and give Claude back the one Firefox shows.",
     aproposIntro: "Goupil lets Claude drive your everyday Firefox through a small local program, the bridge. Nothing is sent to the project; what Claude reads goes to the AI provider through your own Claude client.",
@@ -243,7 +245,7 @@ async function afficherEtat() {
     : e.aAppairer ? [T.etatAppairer, false]
     : !e.connecte ? [e.appaire ? T.etatAttente : T.etatOff, false]
       : e.occupe ? [T.etatOccupe, false]
-        : e.versionPont !== e.versionPontAttendue ? [T.etatMaj, false]
+        : plusRecenteOpt(e.versionPontAttendue, e.versionPont) || !e.versionPont ? [T.etatMaj, false]
           : [T.etatOn + (e.boucle ? T.parBoucle : ""), true];
   $("etat").textContent = texte;
   $("etat").className = "etat " + (ok ? "ok" : "ko");
@@ -251,9 +253,21 @@ async function afficherEtat() {
   $("accorderCollecte").hidden = !!e.collecte;
 }
 
+// « 0.10.0 » plus récente que « 0.9.2 » (même règle que background.js)
+function plusRecenteOpt(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) return false;
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  }
+  return false;
+}
+
 async function charger() {
-  const r = await browser.storage.local.get(["pause", "sitesInterdits", "ouverture"]);
+  const r = await browser.storage.local.get(["pause", "sitesInterdits", "ouverture", "majAuto"]);
   $("pause").checked = !!r.pause;
+  $("majAuto").checked = r.majAuto !== false;
   const choix = document.querySelector(`input[name=ouverture][value="${["courante", "reduite", "visible"].includes(r.ouverture) ? r.ouverture : "courante"}"]`);
   choix.checked = true;
   $("sites").value = (r.sitesInterdits || []).join("\n");
@@ -285,7 +299,7 @@ $("enregistrer").addEventListener("click", async () => {
     .map((s) => { try { return new URL("https://" + s).hostname.toLowerCase().replace(/\.$/, ""); } catch { return ""; } })
     .filter(Boolean);
   const ouverture = (document.querySelector("input[name=ouverture]:checked") || {}).value || "courante";
-  await browser.storage.local.set({ pause: $("pause").checked, sitesInterdits, ouverture });
+  await browser.storage.local.set({ pause: $("pause").checked, sitesInterdits, ouverture, majAuto: $("majAuto").checked });
   $("enregistre").textContent = T.enregistre;
   setTimeout(() => { $("enregistre").textContent = ""; afficherEtat(); }, 1500);
 });

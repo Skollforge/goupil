@@ -68,6 +68,7 @@ def mise_a_jour():
     bon = {"version": "0.6.1", "sha256": hashlib.sha256(nouveau).hexdigest(),
            "url": "https://raw.githubusercontent.com/Skollforge/goupil/v0.6.1/pont/goupil.py"}
     telecharges = []
+    agents = []
 
     class Reponse:
         def __init__(self, contenu):
@@ -85,8 +86,9 @@ def mise_a_jour():
     import urllib.request
     servi = {"contenu": nouveau}
 
-    def faux_urlopen(url, timeout=None):
-        telecharges.append(url)
+    def faux_urlopen(requete, timeout=None):
+        telecharges.append(requete.full_url)
+        agents.append(requete.get_header("User-agent"))
         return Reponse(servi["contenu"])
     urllib.request.urlopen = faux_urlopen
 
@@ -112,11 +114,25 @@ def mise_a_jour():
     autre = charger(RACINE / "pont" / "goupil.py", "goupil_depot")
     verifier("copie qui n'est pas l'installée : rien", autre.mettre_a_jour_pont(bon) == "pas la copie installée")
 
-    installe.chmod(0o555)
-    verifier("fichier non modifiable (Nix…) : rien", essai(bon) == "fichier non modifiable")
-    installe.chmod(0o755)
+    if os.geteuid() != 0:   # root peut tout écrire : ce cas ne se teste pas en root
+        installe.chmod(0o555)
+        verifier("fichier non modifiable (Nix…) : rien", essai(bon) == "fichier non modifiable")
+        installe.chmod(0o755)
+    else:
+        print("—     fichier non modifiable : sauté (tests lancés en root)")
+    installe.parent.chmod(0o775)
+    verifier("dossier modifiable par le groupe : rien", essai(bon) == "pas la copie installée")
+    installe.parent.chmod(0o755)
+    verifier("URL avec saut de ligne final refusée", essai({**bon, "url": bon["url"] + "\n"}) == "adresse refusée")
+    vrai = installe.with_name("vrai.py")
+    installe.rename(vrai)
+    installe.symlink_to(vrai)
+    verifier("goupil.py en lien symbolique : rien", essai(bon) == "pas la copie installée")
+    installe.unlink()
+    vrai.rename(installe)
 
     verifier("bonne demande : fait", essai(bon) == "fait")
+    verifier("User-Agent neutre, sans version de Python", agents and set(agents) == {"goupil"}, agents)
     verifier("fichier remplacé par la nouvelle version", installe.read_bytes() == nouveau)
     verifier("droits gardés", installe.stat().st_mode & 0o777 == 0o755, oct(installe.stat().st_mode))
     verifier("aucun fichier provisoire laissé", sorted(p.name for p in installe.parent.iterdir()) == ["goupil.py"],

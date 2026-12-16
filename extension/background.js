@@ -69,7 +69,7 @@ function majBadge() {
         : "Goupil : pas encore relié à Claude (voir les options de l'extension)"]
       : occupe
         ? ["2×", "#c62828", "Goupil : un autre Firefox utilise déjà le pont"]
-        : versionPont !== VERSION_PONT
+        : plusRecente(VERSION_PONT, versionPont) || !versionPont
           ? ["MAJ", "#e65100", "Goupil : le pont doit être mis à jour (voir les options)"]
           : ["ON", "#2e7d32", "Goupil : prêt pour Claude (clic pour mettre en pause)"];
   browser.browserAction.setBadgeText({ text: texte });
@@ -545,7 +545,7 @@ function recevoir(port, message) {
     // jour lui-même (à partir de la 0.6.0), avec l'adresse et l'empreinte
     // épinglées dans l'extension signée. Il vérifie tout, puis s'arrête pour
     // être relancé (par Firefox ou par Claude) avec la nouvelle version.
-    if (plusRecente(VERSION_PONT, versionPont)) {
+    if (majAuto && plusRecente(VERSION_PONT, versionPont)) {
       port.postMessage({ type: "mettre-a-jour", version: GOUPIL_PY.version, sha256: GOUPIL_PY.sha256, url: GOUPIL_PY.url });
     }
   } else if (message.type === "accord") {
@@ -684,11 +684,12 @@ browser.browserAction.onClicked.addListener(clicIcone);
 // pour qu'une lecture lente au démarrage ne puisse pas écraser une valeur
 // plus récente. Renvoie true si la liaison doit être refaite.
 async function chargerReglages() {
-  const r = await browser.storage.local.get(["pause", "sitesInterdits", "ouverture"]);
+  const r = await browser.storage.local.get(["pause", "sitesInterdits", "ouverture", "majAuto"]);
   const aRefaire = !!r.pause !== enPause;
   enPause = !!r.pause;
   sitesInterdits = normaliserSites(r.sitesInterdits);
   ouverture = OUVERTURES.includes(r.ouverture) ? r.ouverture : "courante";
+  majAuto = r.majAuto !== false;   // oui par défaut
   return aRefaire;
 }
 
@@ -950,6 +951,7 @@ function decrireOnglets(onglets) {
 // résout pas, d'où le « sans attendre ».
 const OUVERTURES = ["courante", "reduite", "visible"];
 let ouverture = "courante";
+let majAuto = true;   // le pont se met à jour tout seul (options)
 
 // La fenêtre ordinaire (pas privée) où l'utilisateur travaille, s'il y en a une
 async function fenetreUtilisateur() {
@@ -974,7 +976,9 @@ async function creerOngletGroupe() {
   } else {
     const nouvelle = await browser.windows.create({ url: "about:blank", focused: false });
     onglet = nouvelle.tabs[0];
-    if (ouverture === "reduite") {
+    // « courante » sans fenêtre ordinaire (seulement des fenêtres privées, où
+    // Claude n'entre jamais) : fenêtre à part, réduite, pour déranger le moins
+    if (ouverture !== "visible") {
       browser.windows.update(nouvelle.id, { state: "minimized" }).catch(() => {});   // sans attendre
     }
   }

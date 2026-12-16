@@ -3,6 +3,6 @@
 "use strict";
 const GOUPIL_PY = {
   version: "0.6.0",
-  sha256: "54a559801119ae64585a9f64887ca8bed735a5ff5d5ed79bb48a137bd035b978",
+  sha256: "d57d2d72f5c923b19e48d97f1cbfe23d436078006d05819715c07851825005a5",
   url: "https://raw.githubusercontent.com/Skollforge/goupil/v0.6.0/pont/goupil.py",
 };

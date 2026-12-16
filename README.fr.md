@@ -114,8 +114,12 @@ qu'il faut savoir, sans jargon.
 
 **Ce qui est protégé**
 
-- 🏠 **Tout reste chez toi.** Goupil ne parle à aucun serveur, ni au nôtre
-  (il n'y en a pas), ni à celui de quelqu'un d'autre. Rien n'écoute sur ton
+- 🏠 **Tout reste chez toi.** Goupil ne parle à aucun serveur à nous (il
+  n'y en a pas). Sa seule requête sortante : quand l'extension est mise à
+  jour et attend un pont plus récent, le pont télécharge cette version-là
+  sur GitHub (`raw.githubusercontent.com`, qui voit alors ton adresse IP),
+  vérifie son empreinte et se remplace. Désactivable dans les options
+  (« Mettre à jour le pont tout seul »). Rien n'écoute sur ton
   réseau : un pirate sur Internet ou sur le Wi-Fi du café n'a rien à quoi
   frapper (la boucle locale, utilisée pour un Firefox en Flatpak ou en Snap,
   n'est joignable que depuis ton propre ordinateur).
@@ -127,7 +131,11 @@ qu'il faut savoir, sans jargon.
   veut se servir de Firefox, une fenêtre te demande « Autoriser / Refuser ».
   Tu peux retirer cet accès à tout moment dans les options.
 - 🗂️ **Claude reste dans son coin.** Il n'agit que sur les onglets du groupe
-  « Claude ». Tes autres onglets, il ne les voit pas.
+  « Claude ». Tes autres onglets, il ne les voit pas. Par défaut, ses
+  onglets s'ouvrent dans ta fenêtre, **en arrière-plan**, groupe replié :
+  il ne te vole jamais l'onglet affiché ni le focus (réglable dans les
+  options : fenêtre à part, réduite ou visible). Revers : tu vois moins ce
+  qu'il fait ; déplie le groupe pour regarder.
 - 🚫 **Tes sites sensibles restent hors de portée.** Ajoute ta banque, tes
   impôts, ton gestionnaire de mots de passe aux *sites interdits* : Goupil
   n'y lit rien et n'y fait rien.
@@ -336,8 +344,13 @@ Claude Code ──stdio (MCP)──► goupil.py mcp ──socket Unix──► 
   `pont/goupil.py` dans `extension/empreinte.js`. Le prompt la contient, et
   les tests vérifient qu'elle est à jour. Elle porte aussi la version du
   pont attendue ; si le pont installé est d'une autre version, le badge
-  passe à **MAJ**. L'extension peut avancer sans que le pont change (la
-  0.3.1 utilisait le pont 0.3.0).
+  passe à **MAJ**. À partir de la 0.6.0, un pont plus ancien se met à jour
+  tout seul : seulement vers une version plus récente, prise sur une
+  étiquette publiée de ce dépôt, avec exactement l'empreinte épinglée dans
+  l'extension signée par Mozilla, et jamais dans un fichier qu'il n'a pas
+  installé (lien symbolique, Nix ou paquet, dossier partagé avec d'autres
+  comptes). L'extension peut avancer sans que le pont change (la 0.3.1
+  utilisait le pont 0.3.0).
 
 ## Sécurité en détail
 
@@ -393,7 +406,7 @@ profil Firefox avec), et les sauvegardes de `~/.config` les emportent aussi.
 | `get_page_text` | texte principal de la page |
 | `read_console_messages` | messages de la console |
 | `read_network_requests` | requêtes réseau de l'onglet |
-| `resize_window` | redimensionne la fenêtre |
+| `resize_window` | redimensionne la fenêtre (seulement une fenêtre qui ne contient que des onglets de Claude : jamais la tienne) |
 
 ## Limites connues
 
@@ -421,7 +434,7 @@ affiche, ligne par ligne, ce qui est en place et ce qui manque.
 | **OFF** | Firefox n'a pas pu lancer le pont | faire l'installation, ou redémarrer Firefox juste après |
 | **II** | en pause | clic sur l'icône |
 | **?** | Claude est là par la boucle locale, appairage à faire (ou en cours) | demander à Claude une action dans Firefox ; pendant un appairage, un clic ramène sa fenêtre |
-| **MAJ** | le pont n'a pas la version de l'extension | recopier le prompt des options dans Claude Code |
+| **MAJ** | le pont est plus ancien que celui qu'attend l'extension | à partir de la 0.6.0, il se met à jour tout seul (aussitôt avec un Firefox ordinaire, au prochain lancement de Claude avec Flatpak/Snap) ; sinon recopier le prompt des options dans Claude Code |
 | **2×** | un autre Firefox utilise déjà le pont | fermer l'autre Firefox |
 
 - **Claude Code ne voit pas les outils** : ouvre une nouvelle session, ou
@@ -456,8 +469,9 @@ retire le dossier `Goupil`, la clé du registre et les entrées de Claude.
   au projet. Sans elles, Claude ne peut rien faire dans Firefox. Tu peux les
   retirer à tout moment : Modules complémentaires → Goupil → Permissions et
   données (les options indiquent si elles sont accordées).
-- À part le téléchargement unique du pont depuis GitHub à l'installation,
-  la seule chose qui quitte ton ordinateur, c'est ce que **Claude lit** dans
+- À part le téléchargement du pont depuis GitHub (à l'installation, puis
+  à chaque nouvelle version attendue par l'extension, si « Mettre à jour le
+  pont tout seul » est cochée : GitHub voit alors ton adresse IP), la seule chose qui quitte ton ordinateur, c'est ce que **Claude lit** dans
   une page (texte, captures d'écran) : elle part chez le fournisseur de l'IA
   **par ton propre client Claude**, exactement comme si tu l'y avais collée
   toi-même.
