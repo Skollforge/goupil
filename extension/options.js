@@ -121,7 +121,8 @@ const TEXTES = {
     etatPause: "● En pause.",
     etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude » ci-dessous.",
     etatAttente: "● Appairé avec Claude, en attente : aucun Claude n'utilise Goupil en ce moment (il se branchera tout seul à sa prochaine action dans Firefox).",
-    etatMajEchec: "● Le pont n'a pas pu se mettre à jour tout seul ({raison}). Clique « Refaire la connexion », colle le prompt dans Claude et suis-le (codes d'appairage si on te les demande) : en quelques secondes, le pont est neuf.",
+    etatRefaire: "● Le pont doit être mis à jour, et il ne le fera pas tout seul (pont d'avant la 0.6.0, ou mise à jour automatique décochée). Clique « Refaire la connexion », colle le prompt dans Claude et suis-le (codes d'appairage si on te les demande) : en quelques secondes, le pont est neuf.",
+    etatPublication: "● Le pont a refusé la nouvelle version publiée : elle ne correspond pas à l'empreinte de l'extension. Ce n'est pas de ton fait : signale-le sur https://github.com/Skollforge/goupil/issues. Goupil continue de marcher avec le pont actuel.",
     refaire: "Refaire la connexion (copier le prompt)",
     etatMaj: "● Le pont doit être mis à jour. À partir de la 0.6.0, il le fait tout seul si la case « Mettre à jour le pont tout seul » est cochée (effet immédiat avec un Firefox ordinaire, au prochain lancement de Claude avec un Firefox Flatpak ou Snap). Sinon (pont plus ancien, case décochée, installé par un gestionnaire de paquets), refais la connexion ci-dessous : même prompt, il remplace l'ancien.",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
@@ -179,7 +180,8 @@ const TEXTES = {
     etatPause: "● Paused.",
     etatOff: "● Not connected to Claude yet: see “Connect to Claude” below.",
     etatAttente: "● Paired with Claude, waiting: no Claude is using Goupil right now (it will connect by itself at its next Firefox action).",
-    etatMajEchec: "● The bridge could not update itself ({raison}). Click “Connect again”, paste the prompt into Claude and follow it (pairing codes if asked): within seconds, the bridge is new.",
+    etatRefaire: "● The bridge needs an update and will not do it by itself (bridge older than 0.6.0, or automatic update unchecked). Click “Connect again”, paste the prompt into Claude and follow it (pairing codes if asked): within seconds, the bridge is new.",
+    etatPublication: "● The bridge refused the newly published version: it does not match the extension's fingerprint. Not your fault: please report it at https://github.com/Skollforge/goupil/issues. Goupil keeps working with the current bridge.",
     refaire: "Connect again (copy the prompt)",
     etatMaj: "● The bridge needs an update. From 0.6.0 on, it does it by itself if “Update the bridge by itself” is checked (at once with a regular Firefox, at the next Claude start with a Flatpak or Snap Firefox). Otherwise (older bridge, box unchecked, installed by a package manager), connect again below: same prompt, it replaces the old one.",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
@@ -245,17 +247,17 @@ for (const bouton of document.querySelectorAll('[role="tab"]')) {
 async function afficherEtat() {
   let e;
   try { e = await browser.runtime.sendMessage({ type: "etat" }); } catch { return; }
-  const [texte, ok] = e.enPause ? [T.etatPause, false]
+  const [texte, ok, refaire = false] = e.enPause ? [T.etatPause, false]
     : e.aAppairer ? [T.etatAppairer, false]
     : !e.connecte ? [e.appaire ? T.etatAttente : T.etatOff, false]
       : e.occupe ? [T.etatOccupe, false]
         : (plusRecenteOpt(e.versionPontAttendue, e.versionPont) || !e.versionPont) && e.majEchec
-          ? [T.etatMajEchec.replace("{raison}", e.majEchec), false]
+          ? [e.majEchec === "publication" ? T.etatPublication : T.etatRefaire, false, e.majEchec !== "publication"]
         : plusRecenteOpt(e.versionPontAttendue, e.versionPont) || !e.versionPont ? [T.etatMaj, false]
           : [T.etatOn + (e.boucle ? T.parBoucle : ""), true];
   $("etat").textContent = texte;
   $("etat").className = "etat " + (ok ? "ok" : "ko");
-  $("refaire").hidden = !(e.majEchec && e.connecte && !e.enPause);
+  $("refaire").hidden = !refaire;   // même cascade que le texte
   $("collecte").textContent = e.collecte ? T.collecteOui : T.collecteNon;
   $("accorderCollecte").hidden = !!e.collecte;
 }

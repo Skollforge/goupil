@@ -1090,6 +1090,14 @@ def mettre_a_jour_pont(demande: dict) -> str:
     return "fait"
 
 
+# Échecs que l'utilisateur doit voir (badge « ! »), en codes stables que
+# l'extension traduit. Pas les autres : réseau (nouvel essai dans 10 min),
+# copie pas installée par nous ou non modifiable (paquet, Nix, lien : voulu).
+CODES_ECHEC = {"adresse refusée": "publication", "empreinte illisible": "publication",
+               "empreinte différente": "publication", "version différente dans le fichier": "publication",
+               "fichier trop gros": "publication"}
+
+
 def mettre_a_jour_en_fond(demande: dict, arreter: bool, prevenir: Any = None) -> None:
     """Une tentative à la fois ; « arreter » : hôte lancé par Firefox, qui le
     relancera avec le nouveau fichier ; « prevenir(raison) » : dit l'échec à
@@ -1099,8 +1107,8 @@ def mettre_a_jour_en_fond(demande: dict, arreter: bool, prevenir: Any = None) ->
             # Déjà tenté : pas de nouveau téléchargement, mais l'extension
             # (rebranchée entre-temps) doit encore savoir que ça a échoué
             resultat = _maj.get("raison", "")
-            if resultat and resultat not in ("fait", "pas plus récente") and prevenir is not None:
-                prevenir(resultat)
+            if resultat in CODES_ECHEC and prevenir is not None:
+                prevenir(CODES_ECHEC[resultat])
             return
         resultat = mettre_a_jour_pont(demande)
         _maj["raison"] = resultat
@@ -1112,11 +1120,9 @@ def mettre_a_jour_en_fond(demande: dict, arreter: bool, prevenir: Any = None) ->
         if arreter:
             os._exit(0)
         return
-    if resultat == "pas plus récente":
-        return
-    if prevenir is not None:
-        prevenir(resultat)
-    if resultat not in ("pas la copie installée", "fichier non modifiable"):
+    if resultat in CODES_ECHEC and prevenir is not None:
+        prevenir(CODES_ECHEC[resultat])
+    if resultat not in ("pas plus récente", "pas la copie installée", "fichier non modifiable"):
         # Seulement les vrais échecs (le succès se voit dans le badge)
         print(f"Goupil : mise à jour du pont impossible : {resultat}", file=sys.stderr)
 
@@ -1160,9 +1166,12 @@ class Hote:
             # Dans un fil : le téléchargement ne doit pas bloquer les actions
             boucle = asyncio.get_running_loop()
 
-            def prevenir(raison: str) -> None:
+            def prevenir(code: str) -> None:
                 # Depuis le fil de la mise à jour : on repasse par la boucle asyncio
-                boucle.call_soon_threadsafe(self.vers_extension, {"type": "maj-echec", "raison": raison})
+                try:
+                    boucle.call_soon_threadsafe(self.vers_extension, {"type": "maj-echec", "raison": code})
+                except RuntimeError:
+                    pass   # Firefox parti entre-temps : boucle fermée, plus personne à prévenir
             threading.Thread(target=mettre_a_jour_en_fond, args=(message, self.arreter_apres_maj, prevenir),
                              daemon=True, name="goupil-maj").start()
         elif isinstance(message.get("id"), int):

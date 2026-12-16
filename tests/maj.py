@@ -121,7 +121,17 @@ def mise_a_jour():
     autre._maj.update(fini=False, pas_avant=0.0, raison="")
     autre.mettre_a_jour_en_fond(bon, False, dits.append)
     autre.mettre_a_jour_en_fond(bon, False, dits.append)
-    verifier("échec dit à l'extension, puis redit", dits == ["pas la copie installée"] * 2, dits)
+    verifier("copie pas installée par nous (paquet, Nix) : rien dit, c'est voulu", dits == [], dits)
+    autre._maj.update(fini=False, pas_avant=0.0, raison="")
+    autre.mettre_a_jour_pont = lambda d: "empreinte différente"
+    autre.mettre_a_jour_en_fond(bon, False, dits.append)
+    autre.mettre_a_jour_en_fond(bon, False, dits.append)
+    verifier("publication fautive : dite à l'extension (code), puis redite", dits == ["publication"] * 2, dits)
+    autre._maj.update(fini=False, pas_avant=0.0, raison="")
+    autre.mettre_a_jour_pont = lambda d: "téléchargement impossible (URLError)"
+    dits.clear()
+    autre.mettre_a_jour_en_fond(bon, False, dits.append)
+    verifier("panne réseau passagère : rien dit (nouvel essai dans 10 min)", dits == [], dits)
 
     if os.geteuid() != 0:   # root peut tout écrire : ce cas ne se teste pas en root
         installe.chmod(0o555)

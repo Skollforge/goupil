@@ -70,7 +70,9 @@ function majBadge() {
       : occupe
         ? ["2×", "#c62828", "Goupil : un autre Firefox utilise déjà le pont"]
         : majEchec && (plusRecente(VERSION_PONT, versionPont) || !versionPont)
-          ? ["!", "#c62828", "Goupil : le pont n'a pas pu se mettre à jour : ouvre les options et clique « Refaire la connexion »"]
+          ? ["!", "#c62828", majEchec === "publication"
+            ? "Goupil : la nouvelle version du pont publiée ne correspond pas à l'extension (voir les options)"
+            : "Goupil : le pont doit être mis à jour : ouvre les options et clique « Refaire la connexion »"]
         : plusRecente(VERSION_PONT, versionPont) || !versionPont
           ? ["MAJ", "#e65100", "Goupil : le pont doit être mis à jour (voir les options)"]
           : ["ON", "#2e7d32", "Goupil : prêt pour Claude (clic pour mettre en pause)"];
@@ -541,7 +543,11 @@ function recevoir(port, message) {
     connecte = true;
     occupe = !!message.occupe;
     versionPont = String(message.version || "");
-    if (!plusRecente(VERSION_PONT, versionPont)) majEchec = "";   // pont à jour : plus d'échec à signaler
+    // Pont plus ancien qui ne se mettra pas à jour tout seul : on le dit
+    // tout de suite (badge « ! », bouton « Refaire la connexion »)
+    if (!plusRecente(VERSION_PONT, versionPont)) majEchec = "";
+    else if (plusRecente(PONT_AUTO, versionPont)) majEchec = "ancien";
+    else if (!majAuto) majEchec = "desactivee";
     delaiReconnexion = 2000;
     majBadge();
     // Pont plus ancien que celui que cette extension attend : il se met à
@@ -554,7 +560,7 @@ function recevoir(port, message) {
   } else if (message.type === "maj-echec") {
     // Le pont n'a pas pu se mettre à jour : l'utilisateur refait la connexion
     // (le prompt réinstalle le pont, l'appairage se refait si besoin)
-    majEchec = String(message.raison || "inconnue").slice(0, 80);
+    majEchec = message.raison === "publication" ? "publication" : "";
     majBadge();
   } else if (message.type === "accord") {
     demanderAccord().then((accepte) => {
@@ -698,6 +704,12 @@ async function chargerReglages() {
   sitesInterdits = normaliserSites(r.sitesInterdits);
   ouverture = OUVERTURES.includes(r.ouverture) ? r.ouverture : "courante";
   majAuto = r.majAuto !== false;   // oui par défaut
+  // Case cochée ou décochée : l'état « ! » suit tout de suite
+  if (versionPont && plusRecente(VERSION_PONT, versionPont) && !plusRecente(PONT_AUTO, versionPont)) {
+    if (!majAuto && !majEchec) majEchec = "desactivee";
+    else if (majAuto && majEchec === "desactivee") majEchec = "";
+    majBadge();
+  }
   return aRefaire;
 }
 
@@ -960,7 +972,11 @@ function decrireOnglets(onglets) {
 const OUVERTURES = ["courante", "reduite", "visible"];
 let ouverture = "courante";
 let majAuto = true;   // le pont se met à jour tout seul (options)
-let majEchec = "";    // raison donnée par le pont quand sa mise à jour a échoué
+// Pourquoi le pont n'est pas à jour et ne le sera pas tout seul : « ancien »
+// (avant la 0.6.0, il ne sait pas se mettre à jour), « desactivee » (case
+// décochée), « publication » (le pont a refusé le fichier publié)
+let majEchec = "";
+const PONT_AUTO = "0.6.0";   // premier pont qui sait se mettre à jour
 
 // La fenêtre ordinaire (pas privée) où l'utilisateur travaille, s'il y en a une
 async function fenetreUtilisateur() {
