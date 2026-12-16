@@ -1026,7 +1026,7 @@ TAILLE_MAX_PONT = 2 * 1024 * 1024
 REFUS_DEFINITIFS = {"pas plus récente", "adresse refusée", "empreinte illisible", "pas la copie installée",
                     "fichier non modifiable", "empreinte différente", "version différente dans le fichier",
                     "fichier trop gros", "fait"}
-_maj = {"verrou": threading.Lock(), "fini": False, "pas_avant": 0.0}
+_maj: dict = {"verrou": threading.Lock(), "fini": False, "pas_avant": 0.0, "raison": ""}
 
 
 def version_tuple(version: Any) -> tuple:
@@ -1090,13 +1090,20 @@ def mettre_a_jour_pont(demande: dict) -> str:
     return "fait"
 
 
-def mettre_a_jour_en_fond(demande: dict, arreter: bool) -> None:
+def mettre_a_jour_en_fond(demande: dict, arreter: bool, prevenir: Any = None) -> None:
     """Une tentative à la fois ; « arreter » : hôte lancé par Firefox, qui le
-    relancera avec le nouveau fichier."""
+    relancera avec le nouveau fichier ; « prevenir(raison) » : dit l'échec à
+    l'extension, qui propose de refaire la connexion."""
     with _maj["verrou"]:
         if _maj["fini"] or time.monotonic() < _maj["pas_avant"]:
+            # Déjà tenté : pas de nouveau téléchargement, mais l'extension
+            # (rebranchée entre-temps) doit encore savoir que ça a échoué
+            resultat = _maj.get("raison", "")
+            if resultat and resultat not in ("fait", "pas plus récente") and prevenir is not None:
+                prevenir(resultat)
             return
         resultat = mettre_a_jour_pont(demande)
+        _maj["raison"] = resultat
         if resultat in REFUS_DEFINITIFS:
             _maj["fini"] = True
         else:
@@ -1104,7 +1111,12 @@ def mettre_a_jour_en_fond(demande: dict, arreter: bool) -> None:
     if resultat == "fait":
         if arreter:
             os._exit(0)
-    elif resultat not in ("pas plus récente", "pas la copie installée", "fichier non modifiable"):
+        return
+    if resultat == "pas plus récente":
+        return
+    if prevenir is not None:
+        prevenir(resultat)
+    if resultat not in ("pas la copie installée", "fichier non modifiable"):
         # Seulement les vrais échecs (le succès se voit dans le badge)
         print(f"Goupil : mise à jour du pont impossible : {resultat}", file=sys.stderr)
 
@@ -1146,7 +1158,12 @@ class Hote:
             effacer_cle_boucle()
         elif message.get("type") == "mettre-a-jour":
             # Dans un fil : le téléchargement ne doit pas bloquer les actions
-            threading.Thread(target=mettre_a_jour_en_fond, args=(message, self.arreter_apres_maj),
+            boucle = asyncio.get_running_loop()
+
+            def prevenir(raison: str) -> None:
+                # Depuis le fil de la mise à jour : on repasse par la boucle asyncio
+                boucle.call_soon_threadsafe(self.vers_extension, {"type": "maj-echec", "raison": raison})
+            threading.Thread(target=mettre_a_jour_en_fond, args=(message, self.arreter_apres_maj, prevenir),
                              daemon=True, name="goupil-maj").start()
         elif isinstance(message.get("id"), int):
             attente = self.attentes.pop(message["id"], None)

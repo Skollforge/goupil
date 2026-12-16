@@ -54,7 +54,7 @@ The tools have the **same names and parameters** as those of the official
 | Firefox as a Flatpak | ✅ works, through the local loopback (pairing by code, see below) |
 | LibreWolf, Floorp, Zen, Waterfox | ⚠️ supported (the bridge is declared to each one where Goupil is installed), not tested yet |
 | Claude Desktop (Linux, app or Flatpak) | ⚠️ registered automatically (chat and Code tab), not tested yet |
-| **Windows 10/11** + Claude Code or Claude Desktop | 🧪 version 0.6 in the works: tested by simulation, not yet on a real machine |
+| **Windows 10/11** + Claude Code or Claude Desktop | 🧪 experimental (0.6): tested by simulation, not yet on a real machine |
 | Firefox for Android | ❌ never: see below |
 
 - Claude only drives Firefox **while Firefox is open**.

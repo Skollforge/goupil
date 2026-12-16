@@ -113,6 +113,15 @@ def mise_a_jour():
 
     autre = charger(RACINE / "pont" / "goupil.py", "goupil_depot")
     verifier("copie qui n'est pas l'installée : rien", autre.mettre_a_jour_pont(bon) == "pas la copie installée")
+    # L'échec est dit à l'extension (bouton « Refaire la connexion »), et redit
+    # à une extension rebranchée, sans nouveau téléchargement
+    dits = []
+    autre.mettre_a_jour_en_fond({**bon, "version": "0.0.1"}, False, dits.append)
+    verifier("version pas plus récente : rien dit à l'extension", dits == [], dits)
+    autre._maj.update(fini=False, pas_avant=0.0, raison="")
+    autre.mettre_a_jour_en_fond(bon, False, dits.append)
+    autre.mettre_a_jour_en_fond(bon, False, dits.append)
+    verifier("échec dit à l'extension, puis redit", dits == ["pas la copie installée"] * 2, dits)
 
     if os.geteuid() != 0:   # root peut tout écrire : ce cas ne se teste pas en root
         installe.chmod(0o555)

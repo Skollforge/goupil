@@ -121,6 +121,8 @@ const TEXTES = {
     etatPause: "● En pause.",
     etatOff: "● Pas encore relié à Claude : voir « Connexion à Claude » ci-dessous.",
     etatAttente: "● Appairé avec Claude, en attente : aucun Claude n'utilise Goupil en ce moment (il se branchera tout seul à sa prochaine action dans Firefox).",
+    etatMajEchec: "● Le pont n'a pas pu se mettre à jour tout seul ({raison}). Clique « Refaire la connexion », colle le prompt dans Claude et suis-le (codes d'appairage si on te les demande) : en quelques secondes, le pont est neuf.",
+    refaire: "Refaire la connexion (copier le prompt)",
     etatMaj: "● Le pont doit être mis à jour. À partir de la 0.6.0, il le fait tout seul si la case « Mettre à jour le pont tout seul » est cochée (effet immédiat avec un Firefox ordinaire, au prochain lancement de Claude avec un Firefox Flatpak ou Snap). Sinon (pont plus ancien, case décochée, installé par un gestionnaire de paquets), refais la connexion ci-dessous : même prompt, il remplace l'ancien.",
     etatOccupe: "● Un autre Firefox (ou un autre profil) utilise déjà le pont : ferme-le pour utiliser celui-ci.",
     etatAppairer: "● Claude est là, par la boucle locale : demande-lui une action dans Firefox, puis tape dans la fenêtre « Goupil » le code que Claude affiche, et donne-lui en retour celui de Firefox.",
@@ -177,6 +179,8 @@ const TEXTES = {
     etatPause: "● Paused.",
     etatOff: "● Not connected to Claude yet: see “Connect to Claude” below.",
     etatAttente: "● Paired with Claude, waiting: no Claude is using Goupil right now (it will connect by itself at its next Firefox action).",
+    etatMajEchec: "● The bridge could not update itself ({raison}). Click “Connect again”, paste the prompt into Claude and follow it (pairing codes if asked): within seconds, the bridge is new.",
+    refaire: "Connect again (copy the prompt)",
     etatMaj: "● The bridge needs an update. From 0.6.0 on, it does it by itself if “Update the bridge by itself” is checked (at once with a regular Firefox, at the next Claude start with a Flatpak or Snap Firefox). Otherwise (older bridge, box unchecked, installed by a package manager), connect again below: same prompt, it replaces the old one.",
     etatOccupe: "● Another Firefox (or profile) already uses the bridge: close it to use this one.",
     etatAppairer: "● Claude is here, through the local loopback: ask it for a Firefox action, then type in the “Goupil” window the code Claude shows, and give Claude back the one Firefox shows.",
@@ -245,10 +249,13 @@ async function afficherEtat() {
     : e.aAppairer ? [T.etatAppairer, false]
     : !e.connecte ? [e.appaire ? T.etatAttente : T.etatOff, false]
       : e.occupe ? [T.etatOccupe, false]
+        : (plusRecenteOpt(e.versionPontAttendue, e.versionPont) || !e.versionPont) && e.majEchec
+          ? [T.etatMajEchec.replace("{raison}", e.majEchec), false]
         : plusRecenteOpt(e.versionPontAttendue, e.versionPont) || !e.versionPont ? [T.etatMaj, false]
           : [T.etatOn + (e.boucle ? T.parBoucle : ""), true];
   $("etat").textContent = texte;
   $("etat").className = "etat " + (ok ? "ok" : "ko");
+  $("refaire").hidden = !(e.majEchec && e.connecte && !e.enPause);
   $("collecte").textContent = e.collecte ? T.collecteOui : T.collecteNon;
   $("accorderCollecte").hidden = !!e.collecte;
 }
@@ -275,6 +282,12 @@ async function charger() {
 }
 
 // --- Connexion -------------------------------------------------------------------
+// Mise à jour du pont ratée : même geste que « Copier le prompt », mis en avant
+$("refaire").addEventListener("click", () => {
+  $("copier").click();
+  $("copier").scrollIntoView({ block: "center" });
+});
+
 $("copier").addEventListener("click", async () => {
   await navigator.clipboard.writeText(prompt(FR, SYSTEME));
   $("copie").textContent = T.copie;

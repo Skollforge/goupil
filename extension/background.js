@@ -69,6 +69,8 @@ function majBadge() {
         : "Goupil : pas encore relié à Claude (voir les options de l'extension)"]
       : occupe
         ? ["2×", "#c62828", "Goupil : un autre Firefox utilise déjà le pont"]
+        : majEchec && (plusRecente(VERSION_PONT, versionPont) || !versionPont)
+          ? ["!", "#c62828", "Goupil : le pont n'a pas pu se mettre à jour : ouvre les options et clique « Refaire la connexion »"]
         : plusRecente(VERSION_PONT, versionPont) || !versionPont
           ? ["MAJ", "#e65100", "Goupil : le pont doit être mis à jour (voir les options)"]
           : ["ON", "#2e7d32", "Goupil : prêt pour Claude (clic pour mettre en pause)"];
@@ -539,6 +541,7 @@ function recevoir(port, message) {
     connecte = true;
     occupe = !!message.occupe;
     versionPont = String(message.version || "");
+    if (!plusRecente(VERSION_PONT, versionPont)) majEchec = "";   // pont à jour : plus d'échec à signaler
     delaiReconnexion = 2000;
     majBadge();
     // Pont plus ancien que celui que cette extension attend : il se met à
@@ -548,6 +551,11 @@ function recevoir(port, message) {
     if (majAuto && plusRecente(VERSION_PONT, versionPont)) {
       port.postMessage({ type: "mettre-a-jour", version: GOUPIL_PY.version, sha256: GOUPIL_PY.sha256, url: GOUPIL_PY.url });
     }
+  } else if (message.type === "maj-echec") {
+    // Le pont n'a pas pu se mettre à jour : l'utilisateur refait la connexion
+    // (le prompt réinstalle le pont, l'appairage se refait si besoin)
+    majEchec = String(message.raison || "inconnue").slice(0, 80);
+    majBadge();
   } else if (message.type === "accord") {
     demanderAccord().then((accepte) => {
       if (hote === port) port.postMessage({ type: "accord", accepte });
@@ -716,7 +724,7 @@ browser.runtime.onMessage.addListener((message, expediteur) => {
 
   if (message.type === "etat") {
     return collecteAccordee().then((collecte) => ({ collecte, connecte, enPause, occupe, aAppairer, appaire,
-      versionPont, version: VERSION, versionPontAttendue: VERSION_PONT, boucle: hote instanceof LienBoucle }));
+      versionPont, version: VERSION, versionPontAttendue: VERSION_PONT, majEchec, boucle: hote instanceof LienBoucle }));
   }
   if (message.type === "reponseAccord" && page.split("?")[0] === browser.runtime.getURL("autoriser.html")) {
     if (accordEnCours) accordEnCours.conclure(message.accepte === true);
@@ -952,6 +960,7 @@ function decrireOnglets(onglets) {
 const OUVERTURES = ["courante", "reduite", "visible"];
 let ouverture = "courante";
 let majAuto = true;   // le pont se met à jour tout seul (options)
+let majEchec = "";    // raison donnée par le pont quand sa mise à jour a échoué
 
 // La fenêtre ordinaire (pas privée) où l'utilisateur travaille, s'il y en a une
 async function fenetreUtilisateur() {

@@ -54,7 +54,7 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 | Firefox en Flatpak | ✅ fonctionne, par la boucle locale (appairage par code, voir plus bas) |
 | LibreWolf, Floorp, Zen, Waterfox | ⚠️ pris en charge (le pont est déclaré à chacune où Goupil est installé), pas encore testés |
 | Claude Desktop (Linux, appli ou Flatpak) | ⚠️ enregistré automatiquement (conversation et onglet Code), pas encore testé |
-| **Windows 10/11** + Claude Code ou Claude Desktop | 🧪 version 0.6 en préparation : testée par simulation, pas encore sur une vraie machine |
+| **Windows 10/11** + Claude Code ou Claude Desktop | 🧪 expérimental (0.6) : testé par simulation, pas encore sur une vraie machine |
 | Firefox pour Android | ❌ jamais : voir ci-dessous |
 
 - Claude ne pilote Firefox **que lorsque Firefox est ouvert**.
