@@ -4,6 +4,14 @@ window.etatTest = { clics: 0, touches: [], soumis: false };
 const journal = (t) => { document.getElementById("journal").textContent += t + " | "; };
 
 document.getElementById("carte").addEventListener("click", () => { window.etatTest.clics++; journal("carte cliquée"); });
+// Bouton « tardif », comme la grille de Proton Calendar : il n'écoute le
+// relâchement qu'APRÈS le mousedown, au tour suivant de la boucle (effet React).
+// Un clic où mousedown et mouseup arrivent d'un seul coup ne le déclenche pas.
+document.getElementById("tardif").addEventListener("mousedown", () => {
+  setTimeout(() => {
+    document.addEventListener("mouseup", () => journal("tardif cliqué"), { once: true });
+  }, 0);
+});
 document.getElementById("nom").addEventListener("input", (e) => journal("input nom=" + e.target.value));
 document.addEventListener("keydown", (e) => window.etatTest.touches.push(e.key));
 document.getElementById("formulaire").addEventListener("submit", (e) => {

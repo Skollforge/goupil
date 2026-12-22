@@ -485,6 +485,27 @@
     return `${role}${nom ? ` "${compacter(nom, 60)}"` : ""}`;
   }
 
+  // Pause « humaine » entre deux évènements de souris. Beaucoup d'applis
+  // (React : Proton Calendar…) n'écoutent le relâchement qu'APRÈS avoir reçu
+  // l'appui, au tour suivant de la boucle : un clic envoyé d'un seul bloc leur
+  // échappe. On rend donc la main à la page, sans setTimeout (bridé à 1 s
+  // dans les onglets en arrière-plan) mais par MessageChannel, jamais bridé.
+  const PAUSE_APPUI = 60;     // ms entre l'appui et le relâchement
+  const PAUSE_GLISSER = 15;   // ms entre deux pas d'un glisser
+
+  function tourSuivant() {
+    return new Promise((suite) => {
+      const canal = new MessageChannel();
+      canal.port1.onmessage = () => suite();
+      canal.port2.postMessage(null);
+    });
+  }
+
+  async function pause(ms) {
+    const fin = performance.now() + ms;
+    do await tourSuivant(); while (performance.now() < fin);
+  }
+
   function souris(el, type, x, y, extra = {}) {
     const init = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -528,7 +549,7 @@
     }
   }
 
-  function cliquer(message, bouton, nombre) {
+  async function cliquer(message, bouton, nombre) {
     const { el, x, y } = cibleDe(message);
     const mods = modificateurs(message.modifiers);
     survoler(el, x, y, mods);
@@ -537,11 +558,13 @@
       souris(el, "pointerdown", x, y, { ...mods, button: bouton, buttons: masque, detail: i });
       const autorise = souris(el, "mousedown", x, y, { ...mods, button: bouton, buttons: masque, detail: i });
       if (autorise && bouton === 0) donnerFocus(el);
+      await pause(PAUSE_APPUI);
       souris(el, "pointerup", x, y, { ...mods, button: bouton, detail: i });
       souris(el, "mouseup", x, y, { ...mods, button: bouton, detail: i });
       if (bouton === 0) souris(el, "click", x, y, { ...mods, detail: i });
       else if (bouton === 2) souris(el, "contextmenu", x, y, { ...mods, button: 2, detail: i });
       if (bouton === 0 && i === 2) souris(el, "dblclick", x, y, { ...mods, detail: 2 });
+      if (i < nombre) await tourSuivant();   // clics multiples : rapprochés, sans perdre le double clic
     }
     // Triple clic : sélectionne le paragraphe (ou tout le champ)
     if (nombre === 3) {
@@ -560,7 +583,7 @@
       (bouton === 2 ? " (Le menu contextuel natif de Firefox ne s'ouvre pas : seul l'évènement est envoyé à la page.)" : "");
   }
 
-  function glisser(message) {
+  async function glisser(message) {
     if (!message.depart || !message.point) throw new Error("start_coordinate et coordinate obligatoires.");
     const [x1, y1] = message.depart;
     const [x2, y2] = message.point;
@@ -575,6 +598,7 @@
       donnees = new DataTransfer();
       glissable.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, clientX: x1, clientY: y1, dataTransfer: donnees }));
     }
+    await pause(PAUSE_APPUI);
     let cible = source;
     const etapes = 10;
     for (let i = 1; i <= etapes; i++) {
@@ -583,6 +607,7 @@
       cible = elementSous(x, y) || cible;
       souris(cible, "pointermove", x, y, { buttons: 1 });
       souris(cible, "mousemove", x, y, { buttons: 1 });
+      await pause(PAUSE_GLISSER);
       if (donnees) {
         cible.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: donnees }));
         cible.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: donnees }));

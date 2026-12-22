@@ -183,6 +183,10 @@ def outils():
 
     err, t, _ = appel("computer", action="left_click", ref=ref_carte, tabId=tab)
     verifier("clic par ref", not err and "carte cliquée" in texte_page(), t)
+    err, t, _ = appel("find", query="Bouton tardif", tabId=tab)
+    ref_tardif = ref_de(t, '"Bouton tardif"')
+    err, t, _ = appel("computer", action="left_click", ref=ref_tardif, tabId=tab)
+    verifier("clic vu par un écouteur posé après le mousedown", not err and "tardif cliqué" in texte_page(), t)
     appel("computer", action="left_click", ref=ref_nom, tabId=tab)
     appel("computer", action="key", text="ctrl+a Backspace", tabId=tab)
     err, t, _ = appel("computer", action="type", text="Bob", tabId=tab)
