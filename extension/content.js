@@ -488,22 +488,41 @@
   // Pause « humaine » entre deux évènements de souris. Beaucoup d'applis
   // (React : Proton Calendar…) n'écoutent le relâchement qu'APRÈS avoir reçu
   // l'appui, au tour suivant de la boucle : un clic envoyé d'un seul bloc leur
-  // échappe. On rend donc la main à la page, sans setTimeout (bridé à 1 s
-  // dans les onglets en arrière-plan) mais par MessageChannel, jamais bridé.
+  // échappe. On rend donc la main à la page pendant quelques millisecondes.
   const PAUSE_APPUI = 60;     // ms entre l'appui et le relâchement
   const PAUSE_GLISSER = 15;   // ms entre deux pas d'un glisser
 
+  // Un seul canal pour tout le script : chaque message rend la main à la page
+  // pour un tour de boucle, puis réveille le premier en attente.
+  const canal = new MessageChannel();
+  const enAttente = [];
+  canal.port1.onmessage = () => enAttente.shift()?.();
+
   function tourSuivant() {
     return new Promise((suite) => {
-      const canal = new MessageChannel();
-      canal.port1.onmessage = () => suite();
+      enAttente.push(suite);
       canal.port2.postMessage(null);
     });
   }
 
   async function pause(ms) {
+    // Onglet visible : on dort vraiment.
+    if (document.visibilityState === "visible") {
+      await new Promise((suite) => setTimeout(suite, ms));
+      return;
+    }
+    // Onglet caché : setTimeout y est bridé à 1 s. On enchaîne donc des tours
+    // de boucle jusqu'à l'échéance : c'est une attente active, assumée,
+    // limitée à quelques dizaines de millisecondes par action.
     const fin = performance.now() + ms;
     do await tourSuivant(); while (performance.now() < fin);
+  }
+
+  // La page a pu remplacer l'élément visé (React re-rend le jour d'un
+  // sélecteur de date au pointerdown ou au mousedown…). Un vrai pointeur
+  // tombe sur ce qui est sous lui : on vise donc le remplaçant, pas un nœud mort.
+  function reviser(el, x, y) {
+    return el.isConnected ? el : (elementSous(x, y) || el);
   }
 
   function souris(el, type, x, y, extra = {}) {
@@ -556,13 +575,11 @@
     const masque = bouton === 2 ? 2 : 1;
     for (let i = 1; i <= nombre; i++) {
       souris(el, "pointerdown", x, y, { ...mods, button: bouton, buttons: masque, detail: i });
+      el = reviser(el, x, y);
       const autorise = souris(el, "mousedown", x, y, { ...mods, button: bouton, buttons: masque, detail: i });
       if (autorise && bouton === 0) donnerFocus(el);
       await pause(PAUSE_APPUI);
-      // Pendant la pause, la page a pu remplacer l'élément (React re-rend le
-      // jour survolé d'un sélecteur de date…). Un vrai relâchement tombe sur
-      // ce qui est sous le pointeur : on vise donc le remplaçant, pas un nœud mort.
-      if (!el.isConnected) el = elementSous(x, y) || el;
+      el = reviser(el, x, y);
       souris(el, "pointerup", x, y, { ...mods, button: bouton, detail: i });
       souris(el, "mouseup", x, y, { ...mods, button: bouton, detail: i });
       if (bouton === 0) souris(el, "click", x, y, { ...mods, detail: i });
@@ -931,9 +948,14 @@
   // ---------------------------------------------------------------------------
   //  Aiguillage des messages de background.js
   // ---------------------------------------------------------------------------
+  // Les clics durent quelques dizaines de millisecondes : on les met en file
+  // pour que deux commandes envoyées ensemble ne mélangent pas leurs évènements.
+  let file = Promise.resolve();
   browser.runtime.onMessage.addListener((message) => {
     if (!message || !message.cmd) return undefined;
-    return new Promise((resoudre) => resoudre(executer(message)));
+    const resultat = file.then(() => executer(message));
+    file = resultat.catch(() => {});
+    return resultat;
   });
 
   function executer(m) {

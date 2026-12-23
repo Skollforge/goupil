@@ -7,10 +7,14 @@ document.getElementById("carte").addEventListener("click", () => { window.etatTe
 // Bouton « tardif », comme la grille de Proton Calendar : il n'écoute le
 // relâchement qu'APRÈS le mousedown, au tour suivant de la boucle (effet React).
 // Un clic où mousedown et mouseup arrivent d'un seul coup ne le déclenche pas.
+// Différé par MessageChannel, comme React (setTimeout serait bridé à 1 s dans
+// l'onglet de test, qui est en arrière-plan).
 document.getElementById("tardif").addEventListener("mousedown", () => {
-  setTimeout(() => {
+  const canal = new MessageChannel();
+  canal.port1.onmessage = () => {
     document.addEventListener("mouseup", () => journal("tardif cliqué"), { once: true });
-  }, 0);
+  };
+  canal.port2.postMessage(null);
 });
 // Bouton « remplacé », comme les jours d'un sélecteur de date React : au
 // mousedown, la page le remplace par un nouvel élément identique. Seul le
