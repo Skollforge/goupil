@@ -75,6 +75,7 @@ paramètres** que ceux de l'extension officielle « Claude in Chrome ».
 - [ ] Windows
 - [ ] macOS
 - [ ] Traductions
+- [ ] Remplir soi-même le groupe « Claude » : le créer à la main, y ajouter plein d'onglets d'un coup, le garder ouvert quand il est vide
 
 ## Installation en 3 gestes
 

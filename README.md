@@ -75,6 +75,7 @@ The tools have the **same names and parameters** as those of the official
 - [ ] Windows
 - [ ] macOS
 - [ ] Translations
+- [ ] Fill the « Claude » group yourself: create it by hand, add many tabs at once, keep it open when empty
 
 ## Install in 3 steps
 
