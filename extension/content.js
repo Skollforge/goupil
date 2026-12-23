@@ -550,7 +550,7 @@
   }
 
   async function cliquer(message, bouton, nombre) {
-    const { el, x, y } = cibleDe(message);
+    let { el, x, y } = cibleDe(message);
     const mods = modificateurs(message.modifiers);
     survoler(el, x, y, mods);
     const masque = bouton === 2 ? 2 : 1;
@@ -559,6 +559,10 @@
       const autorise = souris(el, "mousedown", x, y, { ...mods, button: bouton, buttons: masque, detail: i });
       if (autorise && bouton === 0) donnerFocus(el);
       await pause(PAUSE_APPUI);
+      // Pendant la pause, la page a pu remplacer l'élément (React re-rend le
+      // jour survolé d'un sélecteur de date…). Un vrai relâchement tombe sur
+      // ce qui est sous le pointeur : on vise donc le remplaçant, pas un nœud mort.
+      if (!el.isConnected) el = elementSous(x, y) || el;
       souris(el, "pointerup", x, y, { ...mods, button: bouton, detail: i });
       souris(el, "mouseup", x, y, { ...mods, button: bouton, detail: i });
       if (bouton === 0) souris(el, "click", x, y, { ...mods, detail: i });

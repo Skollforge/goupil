@@ -12,6 +12,18 @@ document.getElementById("tardif").addEventListener("mousedown", () => {
     document.addEventListener("mouseup", () => journal("tardif cliqué"), { once: true });
   }, 0);
 });
+// Bouton « remplacé », comme les jours d'un sélecteur de date React : au
+// mousedown, la page le remplace par un nouvel élément identique. Seul le
+// remplaçant écoute le click ; un click envoyé au nœud détaché est perdu.
+function poserRemplace(ancien) {
+  ancien.addEventListener("mousedown", () => {
+    const neuf = ancien.cloneNode(true);
+    neuf.addEventListener("click", () => journal("remplacé cliqué"));
+    poserRemplace(neuf);
+    ancien.replaceWith(neuf);
+  });
+}
+poserRemplace(document.getElementById("remplace"));
 document.getElementById("nom").addEventListener("input", (e) => journal("input nom=" + e.target.value));
 document.addEventListener("keydown", (e) => window.etatTest.touches.push(e.key));
 document.getElementById("formulaire").addEventListener("submit", (e) => {
