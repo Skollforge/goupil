@@ -28,6 +28,19 @@ function poserRemplace(ancien) {
   });
 }
 poserRemplace(document.getElementById("remplace"));
+// Variante remplacée dès le pointerdown (Radix…) : seul le remplaçant écoute
+// le mousedown, donc le clic ne compte que si l'appui arrive au bon nœud.
+function poserRemplacePointeur(ancien) {
+  ancien.addEventListener("pointerdown", () => {
+    const neuf = ancien.cloneNode(true);
+    let appuye = false;
+    neuf.addEventListener("mousedown", () => { appuye = true; });
+    neuf.addEventListener("click", () => { if (appuye) journal("remplacé pointeur cliqué"); });
+    poserRemplacePointeur(neuf);
+    ancien.replaceWith(neuf);
+  });
+}
+poserRemplacePointeur(document.getElementById("remplace-pointeur"));
 document.getElementById("nom").addEventListener("input", (e) => journal("input nom=" + e.target.value));
 document.addEventListener("keydown", (e) => window.etatTest.touches.push(e.key));
 document.getElementById("formulaire").addEventListener("submit", (e) => {
